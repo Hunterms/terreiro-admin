@@ -501,6 +501,11 @@ async function valorEsperado(tipo, pedido, env, token) {
     const centavos = Math.round((Number(pedido.valor) || 0) * 100);
     return centavos > 0 ? { centavos, fonte: { nome: pedido.servico_nome || 'Consulta' } } : { erro: 'atendimento sem valor' };
   }
+  // Cobrança só de valor: o Pai não escolheu serviço, não há fonte pra ler.
+  if (tipo === 'sol' && pedido.origem === 'cobranca_admin' && !pedido.servico_id) {
+    const centavos = precoCentavos(tipo, pedido, {}, hojeSP());
+    return centavos > 0 ? { centavos, fonte: { nome: pedido.servico_nome || 'Terreiro do Candieiro' } } : { erro: 'cobrança sem valor' };
+  }
   const refId = pedido[t.refCampo];
   if (!refId) return { erro: `pedido sem ${t.refCampo}` };
 
