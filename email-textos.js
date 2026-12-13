@@ -205,6 +205,7 @@ export function _buildEmailAtendHTML(a, S) {
         : nota('Endereço', endereco, C.verde)}
       ${linkGoogleAgenda(a, S) ? botao(linkGoogleAgenda(a, S), 'Colocar na minha agenda', C.verde) + '<div style="height:18px"></div>' : ''}
       ${fio}
+      ${semCobranca ? '' : par('<strong>Se precisar cancelar:</strong> até 7 dias depois do pagamento, devolvemos tudo. Depois disso, com mais de 48h de antecedência, você remarca ou recebe tudo de volta. Entre 48h e 24h, remarca uma vez ou recebe 50%. Com menos de 24h, ou falta sem aviso, não há devolução. Doença ou emergência: remarca uma vez sem custo, avisando antes do horário.', 'font-size:13px')}
       ${par('Qualquer coisa antes do dia, chama a gente:')}
       ${botao(linkZap, 'Falar no WhatsApp', C.zap)}
     `
@@ -235,7 +236,7 @@ Modalidade: ${modalidade}
 ${(pago && !semCobranca) || cobrar ? `Valor: R$ ${valor.toFixed(2).replace('.',',')} ${pago?'(pago)':'(a pagar)'}\n` : ''}
 ${a.modalidade !== 'online' ? `Endereço: R. Angelo Vicentim 236, Barão Geraldo, Campinas-SP\n` : `Online: o link da chamada chega por email ou WhatsApp uns minutos antes.\n`}
 ${cobrar ? `${pixKey?`PIX: ${pixKey}\nManda o comprovante no WhatsApp pra gente confirmar.\n`:''}${cardLink?`\nCartão (crédito ou débito): ${cardLink}\nConfirma na hora, sem comprovante.\n`:`\nPrefere pagar no cartão de crédito? Manda uma mensagem no WhatsApp que a gente te envia o link: https://wa.me/5519992494267\n`}` : ''}
-${linkGoogleAgenda(a, S) ? `Colocar na sua agenda: ${linkGoogleAgenda(a, S)}\n\n` : ''}Qualquer coisa antes do dia, chama: https://wa.me/5519992494267
+${linkGoogleAgenda(a, S) ? `Colocar na sua agenda: ${linkGoogleAgenda(a, S)}\n\n` : ''}${semCobranca ? '' : 'Se precisar cancelar: até 7 dias depois do pagamento, devolvemos tudo. Depois disso, com mais de 48h de antecedência, você remarca ou recebe tudo de volta. Entre 48h e 24h, remarca uma vez ou recebe 50%. Com menos de 24h, ou falta sem aviso, não há devolução. Doença ou emergência: remarca uma vez sem custo, avisando antes do horário.\n\n'}Qualquer coisa antes do dia, chama: https://wa.me/5519992494267
 
 Terreiro do Candieiro
 terreirodocandieiro.com.br`;

@@ -738,6 +738,19 @@ function abrirModalDados() {
     <div class="fi-group"><label>Telefone (WhatsApp) <span class="req">*</span></label><input class="fi" id="b-tel" type="tel" placeholder="(11) 99999-9999" autocomplete="tel" required/></div>
     <div class="fi-group"><label>Email <span class="req">*</span></label><input class="fi" id="b-email" type="email" placeholder="seu@email.com" autocomplete="email" required/></div>
     <div class="fi-group"><label>Observação (opcional)</label><textarea class="fi" id="b-obs" placeholder="Algo que queira contar?"></textarea></div>
+    <details style="margin-bottom:12px;font-size:12.5px;color:var(--text2);line-height:1.55">
+      <summary style="cursor:pointer;color:var(--text);font-weight:600">Política de cancelamento</summary>
+      <ul style="margin:8px 0 0 18px;padding:0">
+        <li>Até 7 dias depois do pagamento, antes da consulta: devolvemos tudo.</li>
+        <li>Depois disso, com mais de 48h de antecedência: você remarca ou recebe tudo de volta.</li>
+        <li>Entre 48h e 24h antes: remarca uma vez sem custo ou recebe 50%.</li>
+        <li>Menos de 24h antes, ou falta sem aviso: não há devolução.</li>
+        <li>Doença ou emergência: remarca uma vez sem custo, avisando antes do horário.</li>
+        <li>Se a casa precisar desmarcar, você escolhe entre nova data e devolução total.</li>
+      </ul>
+      <div style="margin-top:6px">A devolução cai em até 7 dias úteis, pelo mesmo meio do pagamento. Pra cancelar, chama no WhatsApp.</div>
+    </details>
+    <div style="font-size:12px;color:var(--text3);text-align:center;margin-bottom:10px">Ao confirmar, você concorda com a política de cancelamento.</div>
     <div style="padding:10px 12px;background:rgba(46,204,113,0.08);border:1px solid rgba(46,204,113,0.25);border-radius:10px;margin-bottom:14px;font-size:12.5px;color:var(--text2);line-height:1.55;text-align:center">
       ${APP.semBanco ? 'Ao enviar, o WhatsApp abre com o seu pedido pronto. A gente confirma o horário e passa o pagamento por lá.' : '✓ Seu horário é reservado ao confirmar — instruções de pagamento aparecem em seguida.'}
     </div>
