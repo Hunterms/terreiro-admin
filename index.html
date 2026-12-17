@@ -313,6 +313,8 @@ const POR_ROTA = {
   // Lojinha e giras (sales, eventos_caixa) só do período aberto: ligarEntradasPeriodo().
   entradas: ['vendas_pedidos','adm_solicitacoes','adm_atendimentos','evento_inscricoes','eventos','fin_mensalidade_pedidos','fin_doacoes','fin_eventos'],
   sonhos: ['fin_sonhos'],   // lojinha do mês vem do adm_resumo (um doc)
+  // Totais do adm_resumo; o resto (quem pagou, compras do mês) é lido uma vez em carregarRelatorio().
+  relatorio: ['fin_sonhos','fin_dividas','fin_cursos','fin_curso_alunos'],
   cursos: ['fin_cursos','fin_curso_alunos'],   // pagamento: só o mês aberto, ligarCursoPag()
   avisos: ['adm_avisos','adm_avisos_lidos','adm_grupos'],
   lembretes: ['adm_escalas','eventos','adm_kanban'],
@@ -952,7 +954,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos','cursos'];
+  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos','cursos','relatorio'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1316,7 +1318,7 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções'],['cursos','Cursos']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],
+  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],['relatorio','Relatório'],
                 ['contas','Contas','gastos'],['giras','Giras','entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
@@ -1397,6 +1399,7 @@ function renderRoute() {
     case 'gastos':        return renderGastos(c);
     case 'reembolsos':    return renderReembolsos(c);
     case 'sonhos':        return renderSonhos(c);
+    case 'relatorio':     return renderRelatorio(c);
     case 'cursos':        return renderCursos(c);
     // #giras (link do push da gira de ontem, no Worker) cai em Entradas, parte Giras.
     case 'giras':         S.entTab = 'giras'; return navigate('entradas');
@@ -5535,7 +5538,7 @@ function ligarResumo(mes) {
   _resumoMes = mes;
   _resumoUnsub = onSnapshot(doc(dbPvd,'adm_resumo',mes), snap => {
     S.resumo[mes] = snap.exists() ? snap.data() : null;
-    if (['visao','sonhos'].includes(S.route)) renderRoute();
+    if (['visao','sonhos','relatorio'].includes(S.route)) renderRoute();
   });
 }
 /** Pede ao Worker pra recontar o mês. Chamar depois de gravar dinheiro. */
@@ -6429,6 +6432,800 @@ function alunoParaFilho(id) {
       toast(`${a.nome} entrou na casa`,'ok');
     } catch (e) { toast('Erro: '+e.message,'err'); }
   });
+}
+
+// ── DINHEIRO · RELATÓRIO (UNIFICACAO fase 3, painel 8) ─────────────────────
+// Copiado do financeiro (js/app.js, REPORT e RELATÓRIO PARA A FAMÍLIA): mesmo
+// HTML, mesma impressão. Muda a fonte dos números: totais vêm do adm_resumo
+// (o mesmo doc da Visão geral, então os dois batem) e a tendência são os
+// resumos dos 5 meses anteriores. O que o resumo não tem (quem pagou, as
+// compras com nome, curso por aluno) é lido uma vez, só do mês, ao abrir.
+// Estoque não veio pro admin (Hunter, 17/12): a seção dele some.
+S.relTipo = S.relTipo || 'pai';
+S.relDados = S.relDados || {};
+const mesMais = (mes, k) => { const [a,m] = mes.split('-').map(Number); const x = new Date(a, m-1+k, 1);
+  return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}`; };
+let _relCarregando = null, _relHtml = null;
+async function carregarRelatorio(mes) {
+  if (S.relDados[mes] || _relCarregando === mes) return;
+  _relCarregando = mes;
+  try {
+    await precisa('fin_filhos','fin_sonhos','fin_dividas','fin_cursos','fin_curso_alunos');
+    const [a,m] = mes.split('-').map(Number);
+    const de = new Date(a, m-1, 1), ate = new Date(a, m, 1);
+    const doMes = col => getDocs(query(collection(dbPvd,col), where('ts','>=',de), where('ts','<',ate)))
+      .then(s => s.docs.map(x => ({ id:x.id, ...x.data() })));
+    const umDoc = (col, id, vazio) => getDoc(doc(dbPvd,col,id)).then(s => s.exists() ? s.data() : vazio);
+    const antes = [1,2,3,4,5].map(k => mesMais(mes, -k));
+    const [pag, gastosVar, gastosAvulso, cursoPag, hist] = await Promise.all([
+      umDoc('fin_pagamentos', mes, {}), doMes('fin_gastos_var'), doMes('fin_gastos_avulso'),
+      Promise.all((S.cursos||[]).map(t => umDoc('fin_curso_pagamentos', t.id+':'+mes, {}).then(p => [t.id+':'+mes, p]))),
+      Promise.all(antes.map(x => umDoc('adm_resumo', x, null).then(r => [x, r]))),
+    ]);
+    S.relDados[mes] = { pag, gastosVar, gastosAvulso, cursoPag: Object.fromEntries(cursoPag), hist: Object.fromEntries(hist) };
+  } catch (e) {
+    // Guarda o erro: sem isso a tela pede de novo a cada redesenho, em laço.
+    S.relDados[mes] = { erro: e.message || String(e) };
+  } finally { _relCarregando = null; }
+  if (S.route === 'relatorio') renderRoute();
+}
+function htmlRelatorio(mes) { return S.relTipo === 'familia' ? buildReportFamiliaHTML(mes) : buildReportHTML(mes); }
+function renderRelatorio(c) {
+  const mes = S.mesDinheiro, tipo = S.relTipo;
+  ligarResumo(mes);
+  const r = S.resumo[mes], d = S.relDados[mes];
+  const nomeMes = new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
+  const pronto = r && d && !d.erro && S.filhos && S.sonhos && S.dividas && S.cursos && S.cursoAlunos;
+  const cab = `<div class="page-head"><div><div class="page-title">Relatório</div>
+      <div class="page-sub">Prévia do que sai na impressão. Para o pai de santo tem nomes; para a família, não.</div></div>
+    <div class="page-actions" style="align-items:center">
+      <select class="fi" style="width:auto" onchange="window._app.setRelTipo(this.value)">
+        <option value="pai" ${tipo==='pai'?'selected':''}>Para o pai de santo</option>
+        <option value="familia" ${tipo==='familia'?'selected':''}>Para a família</option></select>
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(-1)">◀</button>
+      <span style="font-weight:600;min-width:150px;text-align:center">${nomeMes}</span>
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(1)">▶</button>
+      <button class="btn btn-sm" onclick="window._app.atualizarRelatorio()">Atualizar</button>
+      <button class="btn btn-sm btn-primary" onclick="window._app.abrirRelatorio()" ${pronto?'':'disabled'}>Imprimir / PDF</button></div></div>`;
+  const vazio = (t, s='') => { _relHtml = null; c.innerHTML = cab + `<div class="card"><div class="empty"><div class="empty-t">${t}</div>${s ? `<div class="empty-s">${s}</div>` : ''}</div></div>`; };
+  if (r === undefined) return vazio('Carregando…');
+  if (r === null) return vazio('Ainda sem resumo deste mês',
+    `O relatório soma o resumo do mês, que o Worker monta de hora em hora. <button class="btn btn-sm" style="margin-left:6px" onclick="window._app.recontarMes('${mes}', true)">Recontar</button>`);
+  if (!d) { carregarRelatorio(mes); return vazio('Carregando…'); }
+  if (d.erro) return vazio('Não deu pra ler o mês', escapaHtml(d.erro) + ' · Atualizar tenta de novo.');
+  if (!pronto) return vazio('Carregando…');
+  const html = htmlRelatorio(mes);
+  // Snapshot de outra coleção redesenha a rota: sem mudança, a prévia fica (sem piscar nem recarregar o Chart.js).
+  if (html === _relHtml && c.querySelector('#rel-iframe')) return;
+  c.innerHTML = cab + `<div class="card" style="padding:0;overflow:hidden">
+    <iframe id="rel-iframe" title="Prévia do relatório" style="width:100%;height:75vh;border:0;background:#fff;display:block"></iframe></div>`;
+  c.querySelector('#rel-iframe').srcdoc = html;
+  _relHtml = html;
+}
+function atualizarRelatorio() { delete S.relDados[S.mesDinheiro]; _relHtml = null; renderRoute(); }
+function abrirRelatorio() {
+  const mes = S.mesDinheiro;
+  if (!S.resumo[mes] || !S.relDados[mes] || S.relDados[mes].erro) return;
+  const win = window.open('', '_blank');
+  if (!win) { toast('O navegador bloqueou a janela. Libere pop-up deste site.','err'); return; }
+  win.document.open(); win.document.write(htmlRelatorio(mes)); win.document.close();
+}
+
+function buildReportHTML(mes) {
+  const r = S.resumo[mes], dd = S.relDados[mes], esc = escapaHtml;
+  const now2 = new Date();
+  const [ano,m] = mes.split('-').map(Number);
+  const today = now2.toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
+  const label = new Date(ano,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  const fmtR = v => 'R$ '+Number(v||0).toFixed(2).replace('.',',');
+  const fmtK = v => { const n=Number(v||0); return n>=1000?'R$ '+(n/1000).toFixed(1).replace('.',',')+'k':fmtR(n); };
+
+  // ── Entradas (totais do adm_resumo; quem pagou, do fin_pagamentos) ──────
+  const e = r.entradas||{}, sa = r.saidas||{};
+  const pagMes = dd.pag;
+  const filhosPagos = S.filhos.filter(f=>pagMes[f.id]);
+  const filhosPend  = S.filhos.filter(f=>!pagMes[f.id]&&valorFilho(f)>0);
+  const mensArr = e.mensalidades||0;
+  const mensEsp = r.mensalidade?.esperado||0;
+  const lojinha = e.lojinha||0, doasVal = e.doacoes||0;
+  const totalEnt = e.total||0;
+
+  // ── Gastos: fixos + compras + avulsos, como na Visão geral ─────────────
+  const totalGasFix = sa.fixos||0;
+  const gastosVarMes = [...dd.gastosVar, ...dd.gastosAvulso];
+  const totalGasVar = (sa.compras||0)+(sa.avulsos||0);
+  const totalGas = sa.total||0;
+  const caixa = r.caixa||0;
+  const totalDiv = S.dividas.reduce((s,d)=>s+(Number(d.valor)||0),0);
+  const pctMens = mensEsp>0?Math.round(mensArr/mensEsp*100):0;
+
+  // ── Cursos (pai de santo) ─────────────────────────────────
+  const cursoPag = dd.cursoPag;
+  const cursosArr = S.cursos.reduce((s,c)=>{
+    const alunos=S.cursoAlunos.filter(a=>a.cursoId===c.id);
+    const pag=cursoPag[c.id+':'+mes]||{};
+    return s+alunos.filter(a=>pag[a.id]).reduce((t,a)=>t+valorAluno(a,c),0);
+  },0);
+  const cursosEsp = S.cursos.reduce((s,c)=>s+S.cursoAlunos.filter(a=>a.cursoId===c.id).reduce((t,a)=>t+valorAluno(a,c),0),0);
+
+  const estoqueCriticos = [];   // Estoque não veio pro admin
+
+  // ── Comparativo e 6 meses: resumos dos meses anteriores ──
+  // A tendência termina no mês do relatório (no financeiro terminava em hoje).
+  const prevEnt = dd.hist[mesMais(mes,-1)]?.entradas?.total || 0;
+  const varPct = prevEnt>0?Math.round((totalEnt-prevEnt)/prevEnt*100):null;
+  const varStr = varPct===null?'':(varPct>=0?`+${varPct}%`:`${varPct}%`)+' vs mês anterior';
+  const hist6 = [];
+  for(let i=5;i>=0;i--) {
+    const hmes = mesMais(mes,-i), hr = i===0 ? r : dd.hist[hmes];
+    hist6.push({label:new Date(hmes+'-15T12:00').toLocaleDateString('pt-BR',{month:'short'}),ent:hr?.entradas?.total||0,gas:hr?.saidas?.total||0});
+  }
+
+  // ── Chart data ────────────────────────────────────────────
+  const topGastosCombined = [
+    ...(sa.contas||[]).map(g=>({nome:g.nome,valor:Number(g.valor)||0,tipo:'fixo'})),
+    ...gastosVarMes.map(g=>({nome:g.nome||'',valor:Number(g.valor)||0,tipo:'var'}))
+  ].sort((a,b)=>b.valor-a.valor).slice(0,7);
+
+  // < escapado: o JSON vai dentro de <script> na janela do relatório.
+  const chartData = JSON.stringify({
+    hist6, mensArr, lojinha, doasVal, cursosArr,
+    gastos: topGastosCombined
+  }).replace(/</g,'\\u003c');
+
+  // ── Sonhos tipo 1 ─────────────────────────────────────────
+  const sonhos1 = S.sonhos.filter(s=>!s.tipo2);
+  const sonhos2 = S.sonhos.filter(s=>s.tipo2===true);
+
+  const sonhosHtml = sonhos1.length ? `
+    <div class="section">
+      <div class="section-title">Sonhos — economias em andamento</div>
+      <div class="sonho-list">
+        ${sonhos1.map(s=>{
+          const meta=s.meta||0,atual=s.atual||0,am=s.aporteMensal||0;
+          const pct=meta>0?Math.min(100,Math.round(atual/meta*100)):0;
+          let proj='';
+          if(meta>0&&atual<meta&&am>0){
+            const meses=Math.ceil((meta-atual)/am);
+            const dt=new Date(now2.getFullYear(),now2.getMonth()+meses,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+            proj=`Previsão: <strong>${dt}</strong> — ${meses} meses com ${fmtR(am)}/mês`;
+          }
+          return `<div class="sonho-item">
+            <div class="sonho-head"><span class="sonho-name">${esc(s.nome)}</span>${meta>0?`<span class="sonho-pct">${pct}%</span>`:''}</div>
+            ${meta>0?`<div class="sonho-progress"><div class="sonho-fill" style="width:${pct}%"></div></div>
+            <div class="sonho-nums"><span>${fmtR(atual)} guardados</span><span>Meta: ${fmtR(meta)}</span></div>`:''}
+            ${proj?`<div class="sonho-proj">${proj}</div>`:''}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>` : '';
+
+  // ── Sonhos tipo 2 ─────────────────────────────────────────
+  const sonhos2Html = sonhos2.length ? `
+    <div class="section">
+      <div class="section-title">Sonhos — crescimento de receita necessário</div>
+      <div class="sonho-list">
+        ${sonhos2.map(s=>{
+          const custo=s.custoMensal||0;
+          const filhosCount=S.filhos.filter(f=>valorFilho(f)>0).length;
+          const ticket=filhosCount>0?mensEsp/filhosCount:200;
+          const filhosNec=custo>0?Math.ceil(custo/ticket):0;
+          const lojPct=lojinha>0&&custo>0?Math.round(custo/lojinha*100):null;
+          return `<div class="sonho-item" style="border-left:3px solid #1a4fa0">
+            <div class="sonho-head"><span class="sonho-name">${esc(s.nome)}</span><span class="sonho-pct" style="color:#1a4fa0">${fmtR(custo)}/mês</span></div>
+            ${s.desc?`<div style="font-size:10px;color:#888;margin:4px 0">${esc(s.desc)}</div>`:''}
+            <div style="display:flex;gap:16px;margin-top:8px">
+              <div style="text-align:center;padding:8px 14px;background:#f0f5ff;border-radius:7px;flex:1">
+                <div style="font-size:18px;font-weight:300;color:#1a4fa0">${filhosNec}</div>
+                <div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:.06em">filhos a mais</div>
+              </div>
+              ${lojPct!==null?`<div style="text-align:center;padding:8px 14px;background:#f0f5ff;border-radius:7px;flex:1">
+                <div style="font-size:18px;font-weight:300;color:#1a4fa0">+${lojPct}%</div>
+                <div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:.06em">na lojinha</div>
+              </div>`:''}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>` : '';
+
+  // ── Estoque alertas ───────────────────────────────────────
+  const estoqueHtml = estoqueCriticos.length ? `
+    <div class="section">
+      <div class="section-title">Estoque — itens críticos</div>
+      <table class="dtable">
+        <thead><tr><th>Item</th><th>Qtd atual</th><th>Mínimo</th><th>Status</th></tr></thead>
+        <tbody>
+          ${estoqueCriticos.map(i=>`<tr>
+            <td style="font-weight:600">${esc(i.nome)}</td>
+            <td style="color:#c0251c;font-weight:600">${i.qtd||0} ${i.unid||'un'}</td>
+            <td style="color:#888">${i.min||0} ${i.unid||'un'}</td>
+            <td><span style="background:#fdf2f2;color:#c0251c;padding:2px 8px;border-radius:20px;font-size:9px;font-weight:700">Crítico</span></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>` : '';
+
+  // ── Dívidas ───────────────────────────────────────────────
+  const dividasHtml = totalDiv>0 ? `
+    <div class="section">
+      <div class="section-title">Dívidas em aberto</div>
+      <table class="dtable">
+        <thead><tr><th>Credor</th><th>Valor</th><th>Observação</th></tr></thead>
+        <tbody>
+          ${S.dividas.map(d=>`<tr>
+            <td style="font-weight:600">${esc(d.nome)}</td>
+            <td style="color:#c0251c;font-weight:600">${fmtR(d.valor)}</td>
+            <td style="color:#888">${esc(d.obs||'—')}</td>
+          </tr>`).join('')}
+          <tr style="background:#fafafa"><td colspan="2" style="font-weight:700">Total</td><td style="color:#c0251c;font-weight:700">${fmtR(totalDiv)}</td></tr>
+        </tbody>
+      </table>
+    </div>` : '';
+
+  // ── Cursos seção ──────────────────────────────────────────
+  const cursosHtml = S.cursos.length ? `
+    <div class="section">
+      <div class="section-title">Cursos — renda do pai de santo</div>
+      <table class="dtable">
+        <thead><tr><th>Curso / Turma</th><th>Alunos</th><th>Arrecadado</th><th>Esperado</th></tr></thead>
+        <tbody>
+          ${S.cursos.map(c=>{
+            const alunos=S.cursoAlunos.filter(a=>a.cursoId===c.id);
+            const pag=cursoPag[c.id+':'+mes]||{};
+            const arr=alunos.filter(a=>pag[a.id]).reduce((s,a)=>s+valorAluno(a,c),0);
+            const esp=alunos.reduce((s,a)=>s+valorAluno(a,c),0);
+            return `<tr>
+              <td style="font-weight:600">${esc(c.nome)} <span style="font-size:10px;color:#888;font-weight:400">— ${c.turma||''}</span></td>
+              <td style="color:#888">${alunos.length}</td>
+              <td style="color:#1a7a3f;font-weight:600">${fmtR(arr)}</td>
+              <td style="color:#888">${fmtR(esp)}</td>
+            </tr>`;
+          }).join('')}
+          <tr style="background:#fafafa"><td colspan="2" style="font-weight:700">Total cursos</td>
+            <td style="font-weight:700;color:#1a7a3f">${fmtR(cursosArr)}</td>
+            <td style="font-weight:700;color:#888">${fmtR(cursosEsp)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="font-size:10px;color:#888;margin-top:8px;font-style:italic">Esta renda é do pai de santo e não integra o caixa do terreiro.</div>
+    </div>` : '';
+
+  // ── Insights ──────────────────────────────────────────────
+  const insightCaixa = caixa>=0
+    ? `Fechou positivo. Entradas cobrem todos os gastos (fixos + variáveis).`
+    : `Gastos superaram as entradas em ${fmtR(Math.abs(caixa))}.`;
+  const insightMens = filhosPend.length>0
+    ? `${filhosPend.length} pendente${filhosPend.length>1?'s':''}: ${filhosPend.slice(0,3).map(f=>f.nome).join(', ')}${filhosPend.length>3?'…':''}.`
+    : 'Todos os filhos em dia neste mês.';
+  const insightGastos = totalGasVar>0
+    ? `Variáveis do mês: ${fmtR(totalGasVar)} em ${gastosVarMes.length} compra${gastosVarMes.length>1?'s':''}.`
+    : 'Sem gastos variáveis registrados.';
+
+  // ── Filhos ordenados ──────────────────────────────────────
+  const filhosOrd = [...S.filhos.filter(f=>pagMes[f.id]),...S.filhos.filter(f=>!pagMes[f.id])];
+  const totalPages = S.cursos.length ? '3' : (sonhos1.length||sonhos2.length||estoqueCriticos.length||totalDiv>0) ? '3' : '2';
+
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/>
+<title>Relatório ${label} — Candieiro</title>
+<\script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"><\/script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,'SF Pro Rounded','SF Pro Display',BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif}
+:root{--ink:#1a1a1a;--ink2:#444;--ink3:#888;--ink4:#bbb;--line:#e8e8e8;--line2:#f2f2f2;--red:#c0251c;--green:#1a7a3f;--gold:#8a6200;--blue:#1a4fa0;--amber:#92600a}
+body{background:#ddd;padding:24px 16px}
+.page{width:794px;min-height:1122px;margin:0 auto 24px;background:white;border-radius:3px;box-shadow:0 3px 32px rgba(0,0,0,.14);overflow:hidden;display:flex;flex-direction:column;page-break-after:always;break-after:page}
+.page:last-of-type{page-break-after:avoid;break-after:avoid}
+.page-body{flex:1;padding:32px 50px}
+/* HEADER */
+.ph{background:#111;padding:38px 50px 30px;position:relative;overflow:hidden}
+.ph::before{content:'';position:absolute;top:-50px;right:-50px;width:180px;height:180px;border-radius:50%;background:rgba(192,37,28,.1)}
+.ph::after{content:'';position:absolute;bottom:-30px;left:30%;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.02)}
+.ph-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
+.ph-brand{display:flex;align-items:center;gap:10px}
+.ph-logo{width:36px;height:36px;border:1.5px solid rgba(255,255,255,.15);border-radius:8px;display:flex;align-items:center;justify-content:center}
+.ph-logo svg{width:18px;height:18px;color:white;fill:none;stroke:currentColor;stroke-width:1.5}
+.ph-name{font-size:16px;font-weight:700;color:white;letter-spacing:.02em}
+.ph-sub{font-size:9px;color:rgba(255,255,255,.38);text-transform:uppercase;letter-spacing:.12em;margin-top:2px}
+.ph-date{font-size:10px;color:rgba(255,255,255,.3);text-align:right;line-height:1.8}
+.ph-title{font-size:26px;font-weight:300;color:white;letter-spacing:-.01em;line-height:1.2}
+.ph-title strong{font-weight:700}
+.ph-subtitle{font-size:12px;color:rgba(255,255,255,.4);margin-top:4px}
+.ph-line{width:32px;height:3px;background:#c0251c;border-radius:2px;margin-top:12px}
+/* KPI ROW */
+.kpi-row{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
+.kpi{padding:16px 18px;border-right:1px solid var(--line);position:relative}
+.kpi:last-child{border-right:none}
+.kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:var(--kc,var(--line))}
+.kpi.g{--kc:var(--green)}.kpi.r{--kc:var(--red)}.kpi.o{--kc:#d4a843}.kpi.b{--kc:var(--blue)}.kpi.a{--kc:var(--amber)}
+.kpi-lbl{font-size:8px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px}
+.kpi-val{font-size:18px;font-weight:300;color:var(--ink);line-height:1.1}
+.kpi-sub{font-size:9px;color:var(--ink3);margin-top:3px;line-height:1.4}
+/* CAIXA BANNER */
+.caixa{padding:16px 22px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+.caixa.pos{background:#f0faf4;border:1px solid rgba(26,122,63,.15)}
+.caixa.neg{background:#fdf2f2;border:1px solid rgba(192,37,28,.15)}
+.caixa-lbl{font-size:9px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.caixa.pos .caixa-lbl{color:var(--green)}.caixa.neg .caixa-lbl{color:var(--red)}
+.caixa-sub{font-size:10px;color:var(--ink3);margin-top:2px}
+.caixa-num{font-size:28px;font-weight:300}
+.caixa.pos .caixa-num{color:var(--green)}.caixa.neg .caixa-num{color:var(--red)}
+/* SECTIONS */
+.section{margin-bottom:24px}
+.section:last-child{margin-bottom:0}
+.section-title{font-size:10px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.section-title::after{content:'';flex:1;height:1px;background:var(--line)}
+/* INSIGHTS */
+.ins-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:22px}
+.ins-box{border:1px solid var(--line);border-radius:8px;padding:12px;position:relative;overflow:hidden}
+.ins-box::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:var(--ic,var(--line))}
+.ins-box.g{--ic:var(--green)}.ins-box.r{--ic:var(--red)}.ins-box.o{--ic:#d4a843}.ins-box.b{--ic:var(--blue)}
+.ins-ico{width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;margin-bottom:8px}
+.ins-ico svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.5}
+.ins-box.g .ins-ico{background:#f0faf4;color:var(--green)}
+.ins-box.r .ins-ico{background:#fdf2f2;color:var(--red)}
+.ins-box.o .ins-ico{background:#fdf8ee;color:var(--gold)}
+.ins-box.b .ins-ico{background:#f0f5ff;color:var(--blue)}
+.ins-val{font-size:17px;font-weight:300;color:var(--ink)}
+.ins-lbl{font-size:9px;color:var(--ink3);margin-top:1px}
+.ins-note{font-size:10px;color:var(--ink2);margin-top:4px;line-height:1.5}
+/* GASTOS BREAKDOWN */
+.gas-row{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--line2);font-size:11px}
+.gas-row:last-child{border:none}
+.gas-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.gas-nome{flex:1;color:var(--ink2)}
+.gas-bar{flex:2;height:5px;background:var(--line2);border-radius:3px;overflow:hidden}
+.gas-fill{height:100%;border-radius:3px}
+.gas-val{min-width:80px;text-align:right;font-weight:600;color:var(--ink)}
+/* CHARTS */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chart-box{border:1px solid var(--line);border-radius:8px;padding:14px}
+.chart-box-title{font-size:10px;font-weight:600;color:var(--ink2);margin-bottom:8px}
+.chart-wrap{position:relative;width:100%;height:150px}
+/* TABLE */
+.dtable{width:100%;border-collapse:collapse;font-size:11px}
+.dtable th{text-align:left;font-size:8px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.07em;padding:6px 10px;border-bottom:1.5px solid var(--line);background:#fafafa}
+.dtable td{padding:6px 10px;border-bottom:1px solid var(--line2);color:var(--ink2)}
+.dtable tr:last-child td{border-bottom:none}
+.pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:9px;font-weight:700}
+.p-ok{background:#f0faf4;color:var(--green)}
+.p-pend{background:#fff8e6;color:var(--gold)}
+.p-isento{background:var(--line2);color:var(--ink3)}
+/* SONHOS */
+.sonho-list{display:flex;flex-direction:column;gap:8px}
+.sonho-item{border:1px solid var(--line);border-radius:7px;padding:10px 13px}
+.sonho-head{display:flex;justify-content:space-between;align-items:baseline}
+.sonho-name{font-size:12px;font-weight:600;color:var(--ink)}
+.sonho-pct{font-size:11px;font-weight:700;color:var(--gold)}
+.sonho-progress{height:4px;background:var(--line2);border-radius:2px;overflow:hidden;margin:6px 0 4px}
+.sonho-fill{height:100%;border-radius:2px;background:linear-gradient(90deg,#d4a843,#e8c060);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sonho-nums{display:flex;justify-content:space-between;font-size:9px;color:var(--ink3)}
+.sonho-proj{font-size:10px;color:var(--ink2);margin-top:3px}
+.sonho-proj strong{color:var(--gold)}
+/* VARIAVEIS SECTION */
+.var-row{display:flex;justify-content:space-between;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line2);font-size:11px}
+.var-row:last-child{border:none}
+/* FOOTER */
+.pf{border-top:1px solid var(--line);padding:11px 50px;display:flex;align-items:center;justify-content:space-between;font-size:9px;color:var(--ink4);letter-spacing:.04em}
+.pf-brand{display:flex;align-items:center;gap:5px}
+.pf-brand svg{width:10px;height:10px;fill:none;stroke:#c0251c;stroke-width:1.5;opacity:.5}
+/* PRINT */
+.noprint{display:block}
+@media print{
+  @page{size:A4;margin:0}
+  body{background:white;padding:0}
+  .noprint{display:none!important}
+  .page{box-shadow:none;border-radius:0;margin:0;width:100%;min-height:0}
+  .ph,.kpi::before,.caixa,.ins-box::before,.sonho-fill,.pill,.ins-ico,.gas-fill{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style></head><body>
+
+<div class="noprint" style="max-width:794px;margin:0 auto 20px;display:flex;justify-content:flex-end">
+  <button onclick="window.print()" style="padding:9px 20px;background:#c0251c;border:none;border-radius:8px;color:white;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+    <svg width="13" height="13" fill="none" stroke="white" stroke-width="1.5" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+    Imprimir / Salvar PDF
+  </button>
+</div>
+
+<\!-- ═══════════════════════ PÁGINA 1 ═══════════════════════ -->
+<div class="page">
+  <div class="ph">
+    <div class="ph-top">
+      <div class="ph-brand">
+        <div class="ph-logo"><svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 002.5 2.5z"/></svg></div>
+        <div><div class="ph-name">Candieiro</div><div class="ph-sub">Sistema Financeiro · Terreiro</div></div>
+      </div>
+      <div class="ph-date">Gerado em ${today}</div>
+    </div>
+    <div class="ph-title">Relatório <strong>${label.charAt(0).toUpperCase()+label.slice(1)}</strong></div>
+    <div class="ph-subtitle">Resumo financeiro mensal para aprovação do pai de santo</div>
+    <div class="ph-line"></div>
+  </div>
+
+  <\!-- 5 KPIs: entradas, gastos, mensalidades, lojinha, cursos -->
+  <div class="kpi-row">
+    <div class="kpi g"><div class="kpi-lbl">Entradas</div><div class="kpi-val">${fmtK(totalEnt)}</div><div class="kpi-sub">${varStr||'do terreiro'}</div></div>
+    <div class="kpi r"><div class="kpi-lbl">Gastos</div><div class="kpi-val">${fmtK(totalGas)}</div><div class="kpi-sub">fixos + variáveis</div></div>
+    <div class="kpi o"><div class="kpi-lbl">Mensalidades</div><div class="kpi-val">${pctMens}%</div><div class="kpi-sub">${filhosPagos.length}/${S.filhos.length} filhos</div></div>
+    <div class="kpi b"><div class="kpi-lbl">Lojinha</div><div class="kpi-val">${fmtK(lojinha)}</div><div class="kpi-sub">vendas do mês</div></div>
+    <div class="kpi a"><div class="kpi-lbl">Cursos</div><div class="kpi-val">${fmtK(cursosArr)}</div><div class="kpi-sub">renda pai de santo</div></div>
+  </div>
+
+  <div class="page-body">
+    <\!-- Caixa final -->
+    <div class="caixa ${caixa>=0?'pos':'neg'}">
+      <div>
+        <div class="caixa-lbl">${caixa>=0?'Superávit do mês':'Déficit do mês'}</div>
+        <div class="caixa-sub">Entradas ${fmtR(totalEnt)} − Gastos fixos ${fmtR(totalGasFix)} − Variáveis ${fmtR(totalGasVar)}</div>
+      </div>
+      <div class="caixa-num">${fmtR(Math.abs(caixa))}</div>
+    </div>
+
+    <\!-- 3 Insights -->
+    <div class="section">
+      <div class="section-title">Destaques do mês</div>
+      <div class="ins-row">
+        <div class="ins-box ${caixa>=0?'g':'r'}">
+          <div class="ins-ico"><svg viewBox="0 0 24 24"><polyline points="${caixa>=0?'23 6 13.5 15.5 8.5 10.5 1 18':'23 18 13.5 8.5 8.5 13.5 1 6'}"/><polyline points="${caixa>=0?'17 6 23 6 23 12':'17 18 23 18 23 12'}"/></svg></div>
+          <div class="ins-val">${fmtR(Math.abs(caixa))}</div>
+          <div class="ins-lbl">${caixa>=0?'Superávit':'Déficit'}</div>
+          <div class="ins-note">${insightCaixa}</div>
+        </div>
+        <div class="ins-box ${pctMens>=80?'g':pctMens>=60?'o':'r'}">
+          <div class="ins-ico"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg></div>
+          <div class="ins-val">${pctMens}%</div>
+          <div class="ins-lbl">Taxa de pagamento</div>
+          <div class="ins-note">${insightMens}</div>
+        </div>
+        <div class="ins-box ${totalGasVar>0?'o':'b'}">
+          <div class="ins-ico"><svg viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1z"/><line x1="16" y1="8" x2="8" y2="8"/><line x1="16" y1="12" x2="8" y2="12"/></svg></div>
+          <div class="ins-val">${fmtK(totalGasVar)}</div>
+          <div class="ins-lbl">Gastos variáveis</div>
+          <div class="ins-note">${insightGastos}</div>
+        </div>
+      </div>
+    </div>
+
+    <\!-- Tendência 6 meses -->
+    <div class="section">
+      <div class="section-title">Tendência — últimos 6 meses</div>
+      <div class="chart-box"><div class="chart-wrap" style="height:140px"><canvas id="rChartTend"></canvas></div></div>
+    </div>
+
+    <\!-- Gastos breakdown -->
+    <div class="section">
+      <div class="section-title">Maiores saídas do mês</div>
+      <div id="gastos-breakdown"></div>
+    </div>
+  </div>
+
+  <div class="pf">
+    <div class="pf-brand"><svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 002.5 2.5z"/></svg>Candieiro · Sistema Financeiro</div>
+    <div>Página 1 de ${totalPages}</div>
+  </div>
+</div>
+
+<\!-- ═══════════════════════ PÁGINA 2 ═══════════════════════ -->
+<div class="page">
+  <div class="page-body" style="padding-top:36px">
+
+    <\!-- Composição financeira (2 donuts) -->
+    <div class="section">
+      <div class="section-title">Composição financeira</div>
+      <div class="two-col">
+        <div class="chart-box">
+          <div class="chart-box-title">Origens das entradas</div>
+          <div class="chart-wrap"><canvas id="rChartEnt"></canvas></div>
+        </div>
+        <div class="chart-box">
+          <div class="chart-box-title">Distribuição dos gastos</div>
+          <div class="chart-wrap"><canvas id="rChartGas"></canvas></div>
+        </div>
+      </div>
+    </div>
+
+    <\!-- Mensalidades -->
+    <div class="section">
+      <div class="section-title">Mensalidades — ${label}</div>
+      <table class="dtable">
+        <thead><tr><th>Filho de Santo</th><th>Mensalidade</th><th>Situação</th></tr></thead>
+        <tbody>
+          ${filhosOrd.map(f=>{
+            const pago=!!pagMes[f.id],isento=valorFilho(f)===0;
+            const pill=isento?'<span class="pill p-isento">Isento</span>':pago?'<span class="pill p-ok">Pago</span>':'<span class="pill p-pend">Pendente</span>';
+            return `<tr>
+              <td style="font-weight:600;color:#1a1a1a">${esc(f.nome)}${f.obs?` <span style="font-size:9px;color:#888">· ${esc(f.obs)}</span>`:''}</td>
+              <td>${isento?'—':fmtR(valorFilho(f))}</td>
+              <td>${pill}</td>
+            </tr>`;
+          }).join('')}
+          <tr style="background:#fafafa">
+            <td colspan="2" style="font-weight:700;color:#1a1a1a">Total arrecadado</td>
+            <td style="font-weight:700;color:#1a7a3f">${fmtR(mensArr)} <span style="font-size:9px;color:#888;font-weight:400">de ${fmtR(mensEsp)}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+  <div class="pf">
+    <div class="pf-brand"><svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 002.5 2.5z"/></svg>Candieiro · Sistema Financeiro</div>
+    <div>Página 2 de ${totalPages}</div>
+  </div>
+</div>
+
+<\!-- ═══════════════════════ PÁGINA 3 ═══════════════════════ -->
+<div class="page">
+  <div class="page-body" style="padding-top:36px">
+    ${sonhosHtml}
+    ${sonhos2Html}
+    ${estoqueHtml}
+    ${cursosHtml}
+    ${dividasHtml}
+    ${!sonhosHtml&&!sonhos2Html&&!estoqueHtml&&!cursosHtml&&!dividasHtml?'<div style="text-align:center;padding:60px;color:#888;font-size:13px">Nenhuma informação adicional para este mês.</div>':''}
+  </div>
+  <div class="pf">
+    <div class="pf-brand"><svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 002.5 2.5z"/></svg>Candieiro · Sistema Financeiro</div>
+    <div>Página ${totalPages} de ${totalPages} · Confidencial</div>
+  </div>
+</div>
+
+<\script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const D = ${chartData};
+
+// Tendência linha
+new Chart(document.getElementById('rChartTend').getContext('2d'),{type:'line',data:{
+  labels:D.hist6.map(h=>h.label),
+  datasets:[
+    {label:'Entradas',data:D.hist6.map(h=>h.ent),borderColor:'#1a7a3f',backgroundColor:'rgba(26,122,63,0.07)',borderWidth:2,fill:true,tension:.4,pointRadius:3,pointBackgroundColor:'#1a7a3f',pointBorderColor:'white',pointBorderWidth:1.5},
+    {label:'Gastos',data:D.hist6.map(h=>h.gas),borderColor:'#c0251c',backgroundColor:'rgba(192,37,28,0.04)',borderWidth:2,fill:true,tension:.4,pointRadius:3,pointBackgroundColor:'#c0251c',pointBorderColor:'white',pointBorderWidth:1.5}
+  ]
+},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top',labels:{font:{size:9},boxWidth:8,padding:10}},tooltip:{callbacks:{label:c=>' '+c.dataset.label+': R$'+c.parsed.y.toFixed(2).replace('.',',')}}},scales:{x:{ticks:{font:{size:8},color:'#888'},grid:{color:'rgba(0,0,0,.03)'}},y:{ticks:{font:{size:8},color:'#888',callback:v=>'R$'+v},grid:{color:'rgba(0,0,0,.03)'}}}}});
+
+// Gastos breakdown (horizontal bars)
+const maxG = Math.max(...D.gastos.map(g=>g.valor),1);
+const colores = ['#c0251c','#d43d34','#e06050','#e88070','#1a4fa0','#378ADD','#d4a843'];
+document.getElementById('gastos-breakdown').innerHTML = D.gastos.map((g,i)=>\`
+  <div class="gas-row">
+    <div class="gas-dot" style="background:\${colores[i%colores.length]}"></div>
+    <div class="gas-nome">\${esc(g.nome)}</div>
+    <div class="gas-bar"><div class="gas-fill" style="width:\${Math.round(g.valor/maxG*100)}%;background:\${colores[i%colores.length]}"></div></div>
+    <div class="gas-val">R$ \${g.valor.toFixed(2).replace('.',',')}</div>
+  </div>
+\`).join('');
+
+// Entradas donut
+const ei=[{l:'Mensalidades',v:D.mensArr,c:'#1a7a3f'},{l:'Lojinha',v:D.lojinha,c:'#d4a843'},{l:'Doações',v:D.doasVal,c:'#1a4fa0'},{l:'Cursos',v:D.cursosArr,c:'#92600a'}].filter(i=>i.v>0);
+if(ei.length) new Chart(document.getElementById('rChartEnt').getContext('2d'),{type:'doughnut',data:{labels:ei.map(i=>i.l),datasets:[{data:ei.map(i=>i.v),backgroundColor:ei.map(i=>i.c+'cc'),borderColor:ei.map(i=>i.c),borderWidth:1.5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'bottom',labels:{font:{size:9},boxWidth:7,padding:7}},tooltip:{callbacks:{label:c=>' R$'+c.parsed.toFixed(2).replace('.',',')}}}}});
+
+// Gastos donut
+const gi=D.gastos.slice(0,7);
+if(gi.length) new Chart(document.getElementById('rChartGas').getContext('2d'),{type:'doughnut',data:{labels:gi.map(g=>g.nome),datasets:[{data:gi.map(g=>g.valor),backgroundColor:colores,borderColor:'white',borderWidth:1.5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'bottom',labels:{font:{size:9},boxWidth:7,padding:7}},tooltip:{callbacks:{label:c=>' R$'+c.parsed.toFixed(2).replace('.',',')}}}}});
+<\/script>
+</body></html>`;
+}
+
+// ── RELATÓRIO PARA A FAMÍLIA ──────────────────────────────────────────────────
+// Sem nomes de quem pagou: só quantos.
+function buildReportFamiliaHTML(mes) {
+  const r = S.resumo[mes], dd = S.relDados[mes], esc = escapaHtml;
+  const now2 = new Date();
+  const [ano,m] = mes.split('-').map(Number);
+  const today = now2.toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
+  const label = new Date(ano,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  const fmtR = v => 'R$ '+Number(v||0).toFixed(2).replace('.',',');
+
+  // Entradas
+  const e = r.entradas||{}, sa = r.saidas||{};
+  const pagMes = dd.pag;
+  const mensArr = e.mensalidades||0, lojinha = e.lojinha||0, doasVal = e.doacoes||0, eventosValF = e.eventos||0;
+  const totalEnt = e.total||0;
+
+  // Gastos — agrupados por categoria. Avulso não tem categoria: entra em Outros.
+  const gastosVarMes = dd.gastosVar;
+  const somaV = xs => xs.reduce((s,g)=>s+(Number(g.valor)||0),0);
+  const totalGas = sa.total||0;
+  const caixa = r.caixa||0;
+
+  // Categorias de gastos para o breakdown visual
+  const categorias = [
+    { nome:'Manutenção e estrutura', valor: sa.fixos||0, cor:'#e63329' },
+    { nome:'Dispensa e alimentação', valor: somaV(gastosVarMes.filter(g=>g.cat==='dispensa'||g.cat==='limpeza')), cor:'#d4a843' },
+    { nome:'Insumos rituais', valor: somaV(gastosVarMes.filter(g=>g.cat==='ritual')), cor:'#9b59b6' },
+    { nome:'Outros', valor: somaV(gastosVarMes.filter(g=>g.cat==='outro'||!g.cat)) + somaV(dd.gastosAvulso), cor:'#3498db' },
+  ].filter(c=>c.valor>0);
+  const maxCat = Math.max(...categorias.map(c=>c.valor),1);
+
+  // Sonhos
+  const sonhos1 = S.sonhos.filter(s=>!s.tipo2);
+  const sonhos2 = S.sonhos.filter(s=>s.tipo2===true);
+
+  // Quantos filhos pagaram (sem nomes)
+  const totalFilhos = S.filhos.filter(f=>valorFilho(f)>0).length;
+  const pagaram = S.filhos.filter(f=>pagMes[f.id]&&valorFilho(f)>0).length;
+  const pctPag = totalFilhos>0?Math.round(pagaram/totalFilhos*100):0;
+
+  const sonhosHtml = sonhos1.length ? sonhos1.map(s=>{
+    const meta=s.meta||0,atual=s.atual||0;
+    const pct=meta>0?Math.min(100,Math.round(atual/meta*100)):0;
+    return `<div style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span style="font-size:13px;font-weight:600;color:#1a1a1a">${esc(s.nome)}</span>
+        ${meta>0?`<span style="font-size:12px;font-weight:700;color:#8a6200">${pct}%</span>`:''}
+      </div>
+      ${s.desc?`<div style="font-size:11px;color:#888;margin-bottom:6px">${esc(s.desc)}</div>`:''}
+      ${meta>0?`<div style="height:8px;background:#f2f2f2;border-radius:4px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#d4a843,#e8c060);border-radius:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact"></div>
+      </div>
+      <div style="font-size:11px;color:#888;margin-top:4px">R$ ${atual.toFixed(2).replace('.',',')} guardados de R$ ${meta.toFixed(2).replace('.',',')}</div>`:''}
+    </div>`;
+  }).join('') : '';
+
+  const sonhos2Html = sonhos2.length ? sonhos2.map(s=>`
+    <div style="margin-bottom:10px;padding:12px;background:#f0f5ff;border-radius:8px;border-left:3px solid #1a4fa0;-webkit-print-color-adjust:exact;print-color-adjust:exact">
+      <div style="font-size:13px;font-weight:600;color:#1a4fa0">${esc(s.nome)}</div>
+      ${s.desc?`<div style="font-size:11px;color:#555;margin-top:3px">${esc(s.desc)}</div>`:''}
+    </div>
+  `).join('') : '';
+
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/>
+<title>Candieiro — Para a Família · ${label}</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,'SF Pro Rounded','SF Pro Display',BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif}
+body{background:#ddd;padding:24px 16px}
+.page{width:794px;min-height:1122px;margin:0 auto;background:white;border-radius:3px;box-shadow:0 3px 32px rgba(0,0,0,.14);overflow:hidden;display:flex;flex-direction:column}
+.page-body{flex:1;padding:40px 52px}
+/* HEADER — quente, comunitário */
+.ph{background:linear-gradient(135deg,#1a1a1a 0%,#2d1810 100%);padding:44px 52px 36px;position:relative;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.ph::before{content:'';position:absolute;top:-60px;right:-60px;width:200px;height:200px;border-radius:50%;background:rgba(230,51,41,0.12)}
+.ph::after{content:'';position:absolute;bottom:-40px;left:40%;width:160px;height:160px;border-radius:50%;background:rgba(212,168,67,0.06)}
+.ph-eyebrow{font-size:10px;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.16em;margin-bottom:16px}
+.ph-title{font-size:32px;font-weight:300;color:white;line-height:1.2;letter-spacing:-.01em}
+.ph-title strong{font-weight:700;color:#e8c060}
+.ph-sub{font-size:14px;color:rgba(255,255,255,.45);margin-top:6px;line-height:1.5}
+.ph-line{width:48px;height:3px;background:#e63329;border-radius:2px;margin-top:18px}
+.ph-date{font-size:10px;color:rgba(255,255,255,.3);text-align:right;position:absolute;top:44px;right:52px;line-height:1.8}
+/* SEÇÃO */
+.section{margin-bottom:32px}
+.section:last-child{margin-bottom:0}
+.section-title{font-size:10px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.12em;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.section-title::after{content:'';flex:1;height:1px;background:#e8e8e8}
+/* CAIXA */
+.caixa{padding:20px 24px;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px}
+.caixa.pos{background:#f0faf4;border:1px solid rgba(26,122,63,.15)}
+.caixa.neg{background:#fdf2f2;border:1px solid rgba(192,37,28,.15)}
+.caixa-lbl{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.caixa.pos .caixa-lbl{color:#1a7a3f}.caixa.neg .caixa-lbl{color:#c0251c}
+.caixa-sub{font-size:11px;color:#888;margin-top:3px;line-height:1.5}
+.caixa-num{font-size:32px;font-weight:300;letter-spacing:-.01em}
+.caixa.pos .caixa-num{color:#1a7a3f}.caixa.neg .caixa-num{color:#c0251c}
+/* ENTRADAS */
+.ent-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f2f2f2}
+.ent-row:last-child{border:none}
+.ent-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.ent-label{flex:1;font-size:13px;color:#444}
+.ent-bar-wrap{flex:2;height:6px;background:#f2f2f2;border-radius:3px;overflow:hidden}
+.ent-bar{height:100%;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.ent-val{font-size:13px;font-weight:600;color:#1a1a1a;min-width:90px;text-align:right}
+/* PARTICIPAÇÃO */
+.part-box{background:#f8f8f8;border-radius:10px;padding:18px 22px;display:flex;align-items:center;gap:18px}
+.part-circle{width:64px;height:64px;border-radius:50%;background:conic-gradient(#2ecc71 ${pctPag*3.6}deg, #e8e8e8 0deg);display:flex;align-items:center;justify-content:center;flex-shrink:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.part-inner{width:44px;height:44px;border-radius:50%;background:white;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#1a7a3f}
+/* CATEGORIAS */
+.cat-row{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+.cat-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cat-nome{font-size:13px;color:#444;flex:1}
+.cat-bar-wrap{flex:2;height:7px;background:#f2f2f2;border-radius:3px;overflow:hidden}
+.cat-bar{height:100%;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cat-val{font-size:12px;font-weight:600;color:#1a1a1a;min-width:80px;text-align:right}
+/* MENSAGEM */
+.msg-box{background:linear-gradient(135deg,#1a1a1a,#2d1810);border-radius:12px;padding:28px 32px;color:white;position:relative;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.msg-box::before{content:'"';font-size:100px;color:rgba(255,255,255,.04);position:absolute;top:-20px;left:20px;line-height:1;font-family:Georgia,serif}
+.msg-text{font-size:15px;line-height:1.8;color:rgba(255,255,255,.85);position:relative}
+.msg-assinatura{font-size:12px;color:rgba(255,255,255,.4);margin-top:14px;font-style:italic}
+/* FOOTER */
+.pf{border-top:1px solid #e8e8e8;padding:14px 52px;display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#bbb;letter-spacing:.04em}
+/* PRINT */
+.noprint{display:block}
+@media print{
+  @page{size:A4;margin:0}
+  body{background:white;padding:0}
+  .noprint{display:none!important}
+  .page{box-shadow:none;border-radius:0;margin:0;width:100%}
+  .ph,.caixa,.cat-bar,.ent-bar,.ent-dot,.cat-dot,.part-circle,.msg-box{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style></head><body>
+
+<div class="noprint" style="max-width:794px;margin:0 auto 20px;display:flex;justify-content:flex-end">
+  <button onclick="window.print()" style="padding:10px 22px;background:#c0251c;border:none;border-radius:8px;color:white;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:7px">
+    <svg width="14" height="14" fill="none" stroke="white" stroke-width="1.5" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+    Imprimir / Salvar PDF
+  </button>
+</div>
+
+<div class="page">
+  <div class="ph">
+    <div class="ph-date">Gerado em ${today}</div>
+    <div class="ph-eyebrow">🕯️ Terreiro Candieiro · Família</div>
+    <div class="ph-title">Nossa casa em<br><strong>${label.charAt(0).toUpperCase()+label.slice(1)}</strong></div>
+    <div class="ph-sub">Uma prestação de contas para a nossa família —<br>para onde foi a nossa energia coletiva este mês.</div>
+    <div class="ph-line"></div>
+  </div>
+
+  <div class="page-body">
+
+    <\!-- CAIXA -->
+    <div class="caixa ${caixa>=0?'pos':'neg'}">
+      <div>
+        <div class="caixa-lbl">${caixa>=0?'Mês positivo ✓':'Mês desafiador'}</div>
+        <div class="caixa-sub">Entraram ${fmtR(totalEnt)} · Saíram ${fmtR(totalGas)}</div>
+      </div>
+      <div class="caixa-num">${caixa>=0?'+':'−'} ${fmtR(Math.abs(caixa))}</div>
+    </div>
+
+    <\!-- ENTRADAS -->
+    <div class="section">
+      <div class="section-title">De onde veio</div>
+      ${[{label:'Mensalidades da família',val:mensArr,cor:'#2ecc71'},{label:'Lojinha / Cantina',val:lojinha,cor:'#d4a843'},{label:'Doações',val:doasVal,cor:'#3498db'},{label:'Festas, rifas, eventos',val:eventosValF,cor:'#9b59b6'}].filter(e=>e.val>0).map(e=>`
+        <div class="ent-row">
+          <div class="ent-dot" style="background:${e.cor}"></div>
+          <div class="ent-label">${e.label}</div>
+          <div class="ent-bar-wrap"><div class="ent-bar" style="width:${Math.round(e.val/Math.max(totalEnt,1)*100)}%;background:${e.cor}"></div></div>
+          <div class="ent-val">${fmtR(e.val)}</div>
+        </div>
+      `).join('')}
+    </div>
+
+    <\!-- PARTICIPAÇÃO DA FAMÍLIA -->
+    <div class="section">
+      <div class="section-title">Participação da família</div>
+      <div class="part-box">
+        <div class="part-circle">
+          <div class="part-inner">${pctPag}%</div>
+        </div>
+        <div>
+          <div style="font-size:14px;font-weight:600;color:#1a1a1a">${pagaram} de ${totalFilhos} filhos contribuíram este mês</div>
+          <div style="font-size:12px;color:#888;margin-top:4px;line-height:1.6">Cada contribuição faz diferença para manter nossa casa funcionando, realizar os rituais e cuidar do espaço sagrado.</div>
+        </div>
+      </div>
+    </div>
+
+    <\!-- PARA ONDE FOI -->
+    ${categorias.length?`
+    <div class="section">
+      <div class="section-title">Para onde foi</div>
+      ${categorias.map(c=>`
+        <div class="cat-row">
+          <div class="cat-dot" style="background:${c.cor}"></div>
+          <div class="cat-nome">${esc(c.nome)}</div>
+          <div class="cat-bar-wrap"><div class="cat-bar" style="width:${Math.round(c.valor/maxCat*100)}%;background:${c.cor}"></div></div>
+          <div class="cat-val">${fmtR(c.valor)}</div>
+        </div>
+      `).join('')}
+    </div>`:''}
+
+    <\!-- SONHOS -->
+    ${sonhos1.length||sonhos2.length?`
+    <div class="section">
+      <div class="section-title">Nossos sonhos</div>
+      ${sonhosHtml}
+      ${sonhos2Html}
+    </div>`:''}
+
+    <\!-- MENSAGEM DO PAI -->
+    <div class="msg-box">
+      <div class="msg-text">Cada axé que vocês trazem para esta casa é uma semente plantada. Obrigado por serem nossa família e por fazerem este espaço sagrado existir. Nossa casa é de todos nós.</div>
+      <div class="msg-assinatura">— Com amor, Terreiro Candieiro</div>
+    </div>
+
+  </div>
+
+  <div class="pf">
+    <div>🕯️ Candieiro · Para a Família · ${label}</div>
+    <div>Com transparência e axé</div>
+  </div>
+</div>
+</body></html>`;
 }
 
 // ── DINHEIRO · REEMBOLSOS (UNIFICACAO fase 3, painel 3) ────────────────────
@@ -11700,6 +12497,7 @@ window._app = {
   marcarPagoSemPedido,
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
+  setRelTipo: k => { S.relTipo = k; renderRoute(); }, atualizarRelatorio, abrirRelatorio,
   setEntTab: k => { S.entTab = k; renderRoute(); }, formEntrada, apagarEntrada,
   setSonhoTab: k => { S.sonhoTab = k; renderRoute(); }, formSonho, aportarSonho, aporteMensalSonho, apagarSonho,
   setCursoTab: k => { S.cursoTab = k; renderRoute(); }, abrirTurma: id => { S.turmaAberta[id] = !S.turmaAberta[id]; renderRoute(); },
