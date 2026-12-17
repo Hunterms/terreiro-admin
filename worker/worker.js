@@ -210,6 +210,7 @@ export default {
       if (rota === '/agenda') return await rotaAgenda(env);
       // Só números do dia (leituras/gravações): o admin mostra a barra de cota.
       if (rota === '/uso') return json(await usoFirestoreHoje(env));
+      if (rota === '/resumo') return await rotaResumo(body, env);
       if (rota === '/reembolso') return await rotaReembolso(body, env);
       if (rota === '/meus-reembolsos') return await rotaMeusReembolsos(body, env);
       if (rota === '/inscricoes-do-evento') return await rotaInscricoesDoEvento(body, env);
@@ -1566,6 +1567,19 @@ async function tick(env) {
       await marcar({ numeros_dia: hoje });
       await atualizarNumeros(token);
       feito.push('numeros');
+    });
+  }
+
+  // 6c) Resumo do mês, de hora em hora: pega venda do PDV e pagamento pelo
+  // site, que não passam pelo admin. Nos 3 primeiros dias refaz o mês passado
+  // também, pra lançamento atrasado não ficar fora.
+  if (estado.resumo_hora !== `${hoje} ${hora}`) {
+    await passo('resumo', async () => {
+      await marcar({ resumo_hora: `${hoje} ${hora}` });
+      const ciclo = cicloAtual();
+      await gravarResumoDoMes(token, ciclo);
+      if (Number(hoje.slice(8, 10)) <= 3) await gravarResumoDoMes(token, mesAnterior(ciclo));
+      feito.push('resumo');
     });
   }
 
@@ -3501,6 +3515,76 @@ async function atualizarNumeros(token) {
   const numeros = { filhos_ativos: filhos - afastados - inativos, consulentes: consulentes - arquivados, em: new Date().toISOString() };
   await fsPatch(PROJETO_PVD, 'adm_config', 'numeros', token, numeros);
   return numeros;
+}
+
+// ── RESUMO DO MÊS (UNIFICACAO.md fase 2) ─────────────────────────────────
+// adm_resumo/AAAA-MM: o que a Visão geral do dinheiro mostra, num doc só.
+// Antes o financeiro lia `sales` inteira (e mais sete coleções) a cada aberta.
+// A conta é a MESMA do renderVisao do financeiro (js/app.js), copiada, não
+// reinventada: entradas = mensalidade paga + lojinha + doações + eventos;
+// saídas = fixos (cadastro todo) + compras do mês + avulsos do mês.
+const mesSP = (ts) => ts ? new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7) : '';
+const somaValor = (xs, campo = 'valor') => xs.reduce((t, x) => t + (Number(x[campo]) || 0), 0);
+const dois = (n) => Math.round(n * 100) / 100;
+export const mesAnterior = (ciclo) => { const [a, m] = ciclo.split('-').map(Number); return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`; };
+
+export function resumirMes(mes, d) {
+  const doMes = (xs) => (xs || []).filter((x) => mesSP(x.ts) === mes);
+  const lojinha = somaValor(doMes(d.sales).filter((v) => !v.cancelada), 'total');
+  const pagos = d.pagos || {};
+  const filhos = d.filhos || [];
+  const valorFilho = (f) => Number(f?.valor) || 0;
+  const mensalidades = filhos.filter((f) => pagos[f.id]).reduce((t, f) => t + valorFilho(f), 0);
+  const esperado = filhos.reduce((t, f) => t + valorFilho(f), 0);
+  const doacoes = somaValor(doMes(d.doacoes));
+  const eventos = somaValor(doMes(d.eventos));
+  const fixosLista = (d.gastos || []).filter((g) => !g.subtipo || g.subtipo === 'fixo');
+  const fixos = somaValor(fixosLista);
+  const compras = somaValor(doMes(d.gastosVar));
+  const avulsos = somaValor(doMes(d.gastosAvulso));
+  const entradas = mensalidades + lojinha + doacoes + eventos;
+  const saidas = fixos + compras + avulsos;
+  return {
+    mes,
+    entradas: { mensalidades: dois(mensalidades), lojinha: dois(lojinha), doacoes: dois(doacoes), eventos: dois(eventos), total: dois(entradas) },
+    saidas: {
+      fixos: dois(fixos), compras: dois(compras), avulsos: dois(avulsos), total: dois(saidas),
+      contas: fixosLista.filter((g) => Number(g.valor) > 0).map((g) => ({ nome: String(g.nome || ''), valor: dois(Number(g.valor)) })),
+    },
+    mensalidade: { pago: dois(mensalidades), esperado: dois(esperado), n_pagos: filhos.filter((f) => pagos[f.id]).length, n_filhos: filhos.length },
+    dividas: dois(somaValor(d.dividas || [])),
+    caixa: dois(entradas - saidas),
+    em: new Date().toISOString(),
+  };
+}
+
+async function gravarResumoDoMes(token, mes) {
+  const [ano, m] = mes.split('-').map(Number);
+  // Janela larga em UTC (um dia de folga de cada lado); o recorte fino é o mesSP.
+  const de = new Date(Date.UTC(ano, m - 1, 1) - 86400000), ate = new Date(Date.UTC(ano, m, 1) + 86400000);
+  const noMes = (col) => fsQuery(PROJETO_PVD, col, token,
+    [{ campo: 'ts', op: 'GREATER_THAN_OR_EQUAL', valor: de }, { campo: 'ts', op: 'LESS_THAN', valor: ate }], 5000);
+  const [sales, doacoes, eventos, gastosVar, gastosAvulso, gastos, filhos, dividas, pagos] = await Promise.all([
+    noMes('sales'), noMes('fin_doacoes'), noMes('fin_eventos'), noMes('fin_gastos_var'), noMes('fin_gastos_avulso'),
+    fsList(PROJETO_PVD, 'fin_gastos', token), fsList(PROJETO_PVD, 'fin_filhos', token), fsList(PROJETO_PVD, 'fin_dividas', token),
+    fsGet(PROJETO_PVD, 'fin_pagamentos', mes, { token }),
+  ]);
+  const r = resumirMes(mes, { sales, doacoes, eventos, gastosVar, gastosAvulso, gastos, filhos, dividas, pagos: pagos || {} });
+  await fsPatch(PROJETO_PVD, 'adm_resumo', mes, token, r);
+  return r;
+}
+
+// Entra: { mes }. O admin chama depois de gravar dinheiro. Sem login de
+// propósito: só reconta, e não devolve nada. O que segura abuso é o piso de
+// 1 minuto: chamar em laço custa 1 leitura, não o mês inteiro.
+async function rotaResumo(body, env) {
+  const mes = String(body?.mes || '');
+  if (!/^\d{4}-\d{2}$/.test(mes)) return json({ error: 'mes no formato AAAA-MM' }, 400);
+  const token = await tokenGoogle(env);
+  const atual = await fsGet(PROJETO_PVD, 'adm_resumo', mes, { token });
+  if (atual?.em && Date.now() - new Date(atual.em).getTime() < 60000) return json({ ok: true, recente: true });
+  await gravarResumoDoMes(token, mes);
+  return json({ ok: true });
 }
 
 /** Apaga um doc. Usado só pra tirar token de push morto. 404 não é erro. */

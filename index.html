@@ -291,6 +291,7 @@ const POR_ROTA = {
   escalas: ['adm_disponibilidade','adm_escalas','eventos'],
   despensa: ['adm_despensa'],
   contas: ['fin_gastos','fin_gastos_pagos'],
+  visao: [],   // lê só adm_resumo/{mes}, ligado pela própria tela
   // Agenda e Pedidos leem dos últimos 60 dias em diante (27/11, cota): o
   // histórico inteiro, relido a cada aba parada 30 min, era o grosso do dia.
   // Histórico completo fica em Consulentes, Entradas e Inteligência.
@@ -939,7 +940,7 @@ async function togglePush() {
 // Rota vinda do #hash, se for uma que existe. Nome desconhecido devolve null
 // pra cair no default em vez de mostrar "página não encontrada".
 const ROTAS_VALIDAS = ['dashboard','filhos','funcoes','kanban','controle-disp','calendario',
-  'escalas','despensa','contas','agenda','solicitacoes','caixa','consulentes','servicos','config-agendamento',
+  'escalas','despensa','contas','visao','agenda','solicitacoes','caixa','consulentes','servicos','config-agendamento',
   'produtos','pedidos','inteligencia','visitas','avisos','lembretes','perguntas',
   'meu-dashboard','minhas-escalas','disponibilidade','avisos-filho',
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
@@ -1266,7 +1267,7 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['contas','Contas'],['entradas','Entradas']],
+  dinheiro:    [['visao','Visão geral'],['contas','Contas'],['entradas','Entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
 // Aba com 3º elemento não aparece: é detalhe de outra aba (acende ela) e
@@ -1342,6 +1343,7 @@ function renderRoute() {
     case 'escalas':       return renderEscalas(c);
     case 'despensa':      return renderDespensa(c);
     case 'contas':        return renderContas(c);
+    case 'visao':         return renderVisaoDinheiro(c);
     case 'agenda':        return renderAgenda(c);
     case 'solicitacoes':  return renderSolicitacoes(c);
     case 'caixa':         return renderCaixa(c);
@@ -5462,6 +5464,74 @@ function _lembAmanhaISO() {
 // mês passado fica intacto quando o cadastro muda.
 //
 // O aviso no celular sai um dia antes (cron das 9h). Aqui é onde o dado nasce.
+// ── DINHEIRO · VISÃO GERAL (UNIFICACAO fase 3, painel 1) ─────────────────
+// Lê UM doc: adm_resumo/{mes}, que o Worker monta (resumirMes) de hora em hora
+// e quando alguém grava dinheiro. A conta é a do renderVisao do financeiro.
+const reais = v => 'R$ ' + (Number(v)||0).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 });
+let _resumoMes = null, _resumoUnsub = null;
+S.mesDinheiro = S.mesDinheiro || cicloAtual();
+S.resumo = S.resumo || {};
+function ligarResumo(mes) {
+  if (_resumoMes === mes) return;
+  if (_resumoUnsub) _resumoUnsub();
+  _resumoMes = mes;
+  _resumoUnsub = onSnapshot(doc(dbPvd,'adm_resumo',mes), snap => {
+    S.resumo[mes] = snap.exists() ? snap.data() : null;
+    if (S.route === 'visao') renderRoute();
+  });
+}
+/** Pede ao Worker pra recontar o mês. Chamar depois de gravar dinheiro. */
+function recontarMes(mes = cicloAtual(), avisar = false) {
+  if (avisar) toast('Recontando… chega em alguns segundos','ok');
+  fetch(WORKER_PDV + '/resumo', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mes }) }).catch(() => {});
+}
+function mudarMesDinheiro(delta) {
+  const [a,m] = S.mesDinheiro.split('-').map(Number);
+  const d = new Date(a, m-1+delta, 1);
+  S.mesDinheiro = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+  renderRoute();
+}
+function renderVisaoDinheiro(c) {
+  const mes = S.mesDinheiro;
+  ligarResumo(mes);
+  const r = S.resumo[mes];
+  const nomeMes = new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
+  const barras = (xs, cor) => { const max = Math.max(...xs.map(x => x.v), 1);
+    return xs.map(x => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;font-size:13.5px">
+      <span style="min-width:150px;color:var(--text2)">${escapaHtml(x.l)}</span>
+      <div style="flex:1;height:6px;background:var(--glass2);border-radius:3px;overflow:hidden"><div style="height:100%;width:${Math.round(x.v/max*100)}%;background:${cor}"></div></div>
+      <span style="min-width:96px;text-align:right">${reais(x.v)}</span></div>`).join(''); };
+  const cab = `<div class="page-head"><div><div class="page-title">Visão geral</div>
+      <div class="page-sub">${r ? `Atualizado ${fmt.rel(new Date(r.em))}` : ''}</div></div>
+    <div class="page-actions" style="align-items:center">
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(-1)">◀</button>
+      <span style="font-weight:600;min-width:150px;text-align:center">${nomeMes}</span>
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(1)">▶</button>
+      <button class="btn btn-sm" onclick="window._app.recontarMes('${mes}', true)">Recontar</button></div></div>`;
+  if (r === undefined) { c.innerHTML = cab + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>'; return; }
+  if (r === null) { c.innerHTML = cab + `<div class="card"><div class="empty"><div class="empty-t">Ainda sem resumo deste mês</div><div class="empty-s">O Worker monta de hora em hora. Recontar monta agora.</div></div></div>`; return; }
+  const e = r.entradas || {}, s = r.saidas || {}, m = r.mensalidade || {};
+  const pos = (r.caixa||0) >= 0;
+  const ent = [{l:'Mensalidades',v:e.mensalidades},{l:'Lojinha / Cantina',v:e.lojinha},{l:'Doações',v:e.doacoes},{l:'Festas, rifas, eventos',v:e.eventos}].filter(x => x.v > 0);
+  const sai = [...(s.contas||[]).map(x => ({l:x.nome,v:x.valor})),{l:'Compras',v:s.compras},{l:'Avulsos',v:s.avulsos}].filter(x => x.v > 0).sort((a,b) => b.v-a.v);
+  const cartao = (rot, v, sub, cor) => `<div class="card" style="flex:1;min-width:180px"><div style="font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:.06em">${rot}</div>
+    <div style="font-size:24px;font-weight:700;margin-top:6px;color:${cor}">${reais(v)}</div><div style="font-size:12.5px;color:var(--text2);margin-top:4px">${sub}</div></div>`;
+  c.innerHTML = cab + `
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
+      ${cartao('Entradas', e.total, 'mensalidades, lojinha e extras', 'var(--green)')}
+      ${cartao('Saídas', s.total, `fixos ${reais(s.fixos)} · compras ${reais(s.compras)} · avulsos ${reais(s.avulsos)}`, 'var(--red)')}
+      ${cartao('Mensalidades', m.pago, `de ${reais(m.esperado)} esperados · ${m.n_pagos||0} pagos`, 'var(--text)')}
+    </div>
+    <div class="card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;border-color:${pos?'var(--green)':'var(--red)'}">
+      <div><div style="font-weight:700">${pos?'Sobrou no mês':'Faltou no mês'}</div><div style="font-size:12.5px;color:var(--text3)">entradas menos saídas</div></div>
+      <div style="font-size:26px;font-weight:700;color:${pos?'var(--green)':'var(--red)'}">${reais(Math.abs(r.caixa||0))}</div></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+      <div class="card"><div class="card-h"><div class="card-title">De onde entrou</div></div>${ent.length ? barras(ent,'var(--green)') : '<div class="empty-s">Nada entrou neste mês.</div>'}</div>
+      <div class="card"><div class="card-h"><div class="card-title">Pra onde saiu</div></div>${sai.length ? barras(sai,'var(--red)') : '<div class="empty-s">Nada saiu neste mês.</div>'}</div>
+    </div>
+    ${r.dividas ? `<div class="card" style="margin-top:14px;display:flex;justify-content:space-between"><span>Dívidas em aberto</span><b style="color:var(--red)">${reais(r.dividas)}</b></div>` : ''}`;
+}
+
 function renderContas(c) {
   // ── SÓ LEITURA. Marcar pago é do financeiro. ────────────────────────────
   //
@@ -10561,7 +10631,7 @@ window._app = {
   reverterPedido,
   marcarPagoSemPedido,
   setPedTab,
-  setPedidoStatus,
+  setPedidoStatus, mudarMesDinheiro, recontarMes,
   deletarPedido,
   reenviarEmailsPendentes, cobrarPedidoPorEmail, abrirFichaEmergencia, copiarLinkDePost,
   backfillAlunosRecorrentes,
