@@ -358,7 +358,7 @@ function garantirTudo(ms = 10000) {
   return new Promise(ok => { _esperas.push({ faltam: todos, ok }); setTimeout(ok, ms); });
 }
 import * as Push from "./push.js";
-import { linhasDeEntrada, somarPor, fecharGira } from "./entradas.js";
+import { linhasDeEntrada, somarPor, fecharGira } from "./entradas.js?v=20261217"; // versão: index novo nunca pega entradas.js velho do cache
 import { CENSO, NAO_DIZER, SAUDE, SAUDE_GRUPOS } from "./filhos.js";
 import {
   _emailAtendSubject, _buildEmailAtendHTML, _buildEmailAtendText, emailAtendEhReserva,
