@@ -3317,7 +3317,7 @@ function renderCalendario(c) {
       </div>
       <div class="page-actions">
         <button class="btn btn-sm" onclick="window._app.calNav(-1)">◀</button>
-        <input type="month" class="fi" style="width:auto" value="${calMes}" id="cal-mes"/>
+        <span style="font-weight:600;min-width:140px;text-align:center;text-transform:capitalize">${new Date(calMes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</span>
         <button class="btn btn-sm" onclick="window._app.calNav(1)">▶</button>
         <button class="btn btn-primary" onclick="window._app.openEventoForm()">+ Novo evento</button>
       </div>
@@ -3336,7 +3336,6 @@ function renderCalendario(c) {
       </div>
     </div>
   `;
-  $('#cal-mes').onchange = e => { calMes = e.target.value; renderCalendario(c); };
 }
 
 function calNav(delta) {
@@ -5533,8 +5532,8 @@ function renderContas(c) {
         ${vencemHoje.map(g => linha(g,'var(--amber,#e0a800)')).join('')}
       </div>` : ''}
       <div class="card">
-        <h3 style="font-size:14px;font-weight:700;margin:0 0 10px">${aVencer.length ? 'Ainda vem neste mês' : 'Nada em aberto neste mês'}</h3>
-        ${aVencer.map(g => linha(g,'var(--text2)')).join('') || '<div style="font-size:13px;color:var(--text3)">Tudo que tem data já foi pago.</div>'}
+        <h3 style="font-size:14px;font-weight:700;margin:0 0 10px">${aVencer.length ? 'Ainda vem neste mês' : (vencidas.length || vencemHoje.length) ? 'Mais nada vence neste mês' : 'Nada em aberto neste mês'}</h3>
+        ${aVencer.map(g => linha(g,'var(--text2)')).join('') || ((vencidas.length || vencemHoje.length) ? '' : '<div style="font-size:13px;color:var(--text3)">Tudo que tem data já foi pago.</div>')}
         ${gastos.filter(g => !Number(g.dia_venc)).length ? `<div style="font-size:12px;color:var(--text3);margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">${gastos.filter(g=>!Number(g.dia_venc)).length} conta${gastos.filter(g=>!Number(g.dia_venc)).length===1?'':'s'} sem dia de vencimento — não entram no lembrete. O dia se define no financeiro.</div>` : ''}
       </div>`}
   `;
@@ -7948,7 +7947,6 @@ function renderServicos(c) {
         <div class="page-sub">${lista.length} serviço${lista.length===1?'':'s'} cadastrado${lista.length===1?'':'s'} · usados em agendar.html</div>
       </div>
       <div class="page-actions">
-        <button class="btn" onclick="window._app.syncServicosCandieiro()" title="Cria/atualiza os 6 serviços oficiais do Candieiro com seus links InfinityPay. Preserva descrições e configs existentes.">🪷 Sincronizar com config oficial</button>
         <button class="btn btn-primary" onclick="window._app.openServicoForm()">+ Novo serviço</button>
       </div>
     </div>
@@ -7956,7 +7954,7 @@ function renderServicos(c) {
     ${lista.length === 0 ? `
       <div class="empty">
         <div class="empty-t">Nenhum serviço cadastrado</div>
-        <div class="empty-s">Sem serviços, a página pública de agendamento não mostra opções.<br>Clica <strong>"🪷 Sincronizar com config oficial"</strong> pra criar os 6 serviços oficiais do Candieiro com seus links InfinityPay, ou crie um do zero.</div>
+        <div class="empty-s">Sem serviços, a página pública de agendamento não mostra opções.<br>Crie o primeiro em "+ Novo serviço".</div>
       </div>
     ` : lista.map(s => {
       const slugUrl = s.slug ? `https://terreirodocandieiro.com.br/agendar.html?s=${s.slug}` : null;
