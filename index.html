@@ -80,7 +80,7 @@
         Ajustes <span class="nav-n" style="display:none"></span>
       </button>
       <div hidden>
-        <span id="sol-badge"></span><span id="ped-badge"></span><span id="contas-badge"></span><span id="acessos-badge"></span><span id="reemb-badge"></span>
+        <span id="sol-badge"></span><span id="ped-badge"></span><span id="contas-badge"></span><span id="acessos-badge"></span><span id="reemb-badge"></span><span id="giras-badge"></span>
       </div>
     </nav>
 
@@ -279,7 +279,7 @@ function onSnapshot(ref, aoReceber, aoFalhar) {
 // nova: põe aqui o que ela lê; esqueceu, a tela abre vazia e o erro é visível.
 const _ouvintes = {}, _ligados = new Set(), _chegaram = new Set(), _esperas = [];
 const SEMPRE = ['adm_funcoes','cfg_agendamento','cfg_escalas','cfg_lgpd','adm_cadastros_filho','pdv_cadastros',
-  'adm_solicitacoes_rec','vendas_pedidos_rec'];
+  'adm_solicitacoes_rec','vendas_pedidos_rec','eventos_caixa_rec'];
 const _HOJE = ['adm_atendimentos_rec'];
 const POR_ROTA = {
   dashboard: _HOJE,
@@ -310,7 +310,8 @@ const POR_ROTA = {
   produtos: ['vendas_produtos'],
   pedidos: ['vendas_produtos'],
   inteligencia: ['vendas_pedidos','adm_atendimentos','adm_consulentes','vendas_produtos','adm_servicos'],
-  entradas: ['vendas_pedidos','adm_solicitacoes','adm_atendimentos','evento_inscricoes','eventos','fin_mensalidade_pedidos'],
+  // Lojinha e giras (sales, eventos_caixa) só do período aberto: ligarEntradasPeriodo().
+  entradas: ['vendas_pedidos','adm_solicitacoes','adm_atendimentos','evento_inscricoes','eventos','fin_mensalidade_pedidos','fin_doacoes','fin_eventos'],
   avisos: ['adm_avisos','adm_avisos_lidos','adm_grupos'],
   lembretes: ['adm_escalas','eventos','adm_kanban'],
   perguntas: ['adm_perguntas','adm_respostas'],
@@ -356,7 +357,7 @@ function garantirTudo(ms = 10000) {
   return new Promise(ok => { _esperas.push({ faltam: todos, ok }); setTimeout(ok, ms); });
 }
 import * as Push from "./push.js";
-import { linhasDeEntrada, somarPor } from "./entradas.js";
+import { linhasDeEntrada, somarPor, fecharGira } from "./entradas.js";
 import { CENSO, NAO_DIZER, SAUDE, SAUDE_GRUPOS } from "./filhos.js";
 import {
   _emailAtendSubject, _buildEmailAtendHTML, _buildEmailAtendText, emailAtendEhReserva,
@@ -949,7 +950,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos','gastos'];
+  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1244,6 +1245,23 @@ function attachListeners() {
       if (el) { el.textContent = n; el.style.display = n ? '' : 'none'; badgeGrupos(); }
       if (S.route === 'reembolsos') renderRoute();
     }));
+
+    // Doações e festas/rifas: lançadas à mão, poucas. Lidas inteiras, como no financeiro.
+    // ts null = serverTimestamp ainda não voltou; usa o dia digitado.
+    const comTs = d => { const x = d.data(); return { id:d.id, ...x, ts: x.ts?.toDate ? x.ts.toDate() : (x.data ? new Date(x.data+'T12:00:00') : new Date()) }; };
+    ouvir('fin_doacoes', () => onSnapshot(query(collection(dbPvd,'fin_doacoes'), orderBy('ts','desc')), snap => {
+      S.doacoes = snap.docs.map(comTs);
+      if (S.route === 'entradas') renderRoute();
+    }));
+    ouvir('fin_eventos', () => onSnapshot(query(collection(dbPvd,'fin_eventos'), orderBy('ts','desc')), snap => {
+      S.finEventos = snap.docs.map(comTs);   // S.eventos é a agenda do site
+      if (S.route === 'entradas') renderRoute();
+    }));
+    // Badge da gira: só os caixas de anteontem pra cá (1 ou 2 docs), em toda tela.
+    ouvir('eventos_caixa_rec', () => onSnapshot(query(collection(dbPvd,'eventos_caixa'), where('data','>=',_isoAtras(2))), snap => {
+      S.caixasRec = snap.docs.map(d => { const x = d.data(); return { id:d.id, ...x, fechadoEm: paraData(x.fechadoEm) }; });
+      atualizarBadgeGiras();
+    }));
   }
 }
 
@@ -1284,7 +1302,8 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['contas','Contas','gastos']],
+  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],
+                ['contas','Contas','gastos'],['giras','Giras','entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
 // Aba com 3º elemento não aparece: é detalhe de outra aba (acende ela) e
@@ -1292,7 +1311,7 @@ const GRUPOS = {
 const abasVisiveis = g => GRUPOS[g].filter(a => !a[2]);
 // Quem conta o quê: os spans escondidos do menu são preenchidos pelas funções
 // de sempre; aqui só se soma por item.
-const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', gastos:'contas-badge', acessos:'acessos-badge', reembolsos:'reemb-badge' };
+const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', gastos:'contas-badge', acessos:'acessos-badge', reembolsos:'reemb-badge', entradas:'giras-badge' };
 function grupoDaRota(r) { return Object.keys(GRUPOS).find(g => GRUPOS[g].some(([x]) => x === r)); }
 function abaDoGrupo(g) {
   let r = null; try { r = localStorage.getItem('aba:' + g); } catch {}
@@ -1363,6 +1382,8 @@ function renderRoute() {
     case 'contas':        S.gastoTab = 'fixo'; return navigate('gastos');
     case 'gastos':        return renderGastos(c);
     case 'reembolsos':    return renderReembolsos(c);
+    // #giras (link do push da gira de ontem, no Worker) cai em Entradas, parte Giras.
+    case 'giras':         S.entTab = 'giras'; return navigate('entradas');
     case 'visao':         return renderVisaoDinheiro(c);
     case 'mensalidades':  return renderMensalidades(c);
     case 'agenda':        return renderAgenda(c);
@@ -9542,6 +9563,108 @@ const _entHoje = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 const _diasAtras = n => { const d = new Date(); d.setDate(d.getDate()-n); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 let _ent = { de: _entHoje().slice(0,8)+'01', ate: _entHoje(), grupo: '' };
 
+// ── ENTRADAS EXTRAS E GIRAS (UNIFICACAO fase 3, painel 5) ─────────────────
+// Copiado do financeiro (js/app.js: ENTRADAS EXTRAS, AS GIRAS PELO CAIXA,
+// FECHAMENTO DA GIRA). Doação, festa e lojinha entram nas somas do período.
+// sales e eventos_caixa leem só o período aberto (cota): nunca sales inteira.
+S.entTab = S.entTab || 'resumo';
+// O caixa tem duas mãos: o PDV grava Timestamp, o cron do Worker grava string ISO.
+function paraData(v) { return v?.toDate ? v.toDate() : (typeof v === 'string' && v ? new Date(v) : null); }
+const mesSP = d => d.toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}).slice(0,7);
+let _entPer = null, _entUnsubs = [];
+function ligarEntradasPeriodo(de, ate) {
+  if (_entPer === de+ate) return;
+  _entUnsubs.forEach(u => u());
+  _entPer = de+ate; S.vendasPer = undefined; S.caixasPer = undefined;
+  // A gira de sábado fecha domingo às 7h: a venda pode cair no dia seguinte ao fim.
+  const ini = new Date(de+'T00:00:00'), fim = new Date(new Date(ate+'T00:00:00').getTime() + 2*864e5);
+  _entUnsubs = [
+    onSnapshot(query(collection(dbPvd,'sales'), where('ts','>=',ini), where('ts','<',fim)), snap => {
+      S.vendasPer = snap.docs.map(d => { const x = d.data(); return { id:d.id, ...x, ts: x.ts?.toDate ? x.ts.toDate() : new Date() }; });
+      if (S.route === 'entradas') renderRoute();
+    }),
+    // ponytail: caixa sem `data` (aberto à mão no PDV antigo) não aparece; o cron sempre grava data.
+    onSnapshot(query(collection(dbPvd,'eventos_caixa'), where('data','>=',de), where('data','<=',ate)), snap => {
+      S.caixasPer = snap.docs.map(d => { const x = d.data(); return { id:d.id, ...x, abertoEm: paraData(x.abertoEm), fechadoEm: paraData(x.fechadoEm) }; });
+      if (S.route === 'entradas') renderRoute();
+    }),
+  ];
+}
+// Fechadas nas últimas 36h: o caixa fecha às 7h do dia seguinte, e a gira de
+// sábado precisa continuar acesa quando se abre o admin na segunda.
+function atualizarBadgeGiras() {
+  const el = $('#giras-badge'); if (!el) return;
+  const limite = new Date(Date.now() - 36*3600*1000);
+  const n = (S.caixasRec||[]).filter(c => c.status === 'fechado' && c.fechadoEm && c.fechadoEm > limite).length;
+  el.textContent = n; el.style.display = n ? '' : 'none';
+  badgeGrupos();
+}
+const TIPO_FESTA = [['festa','Festa / Celebração'],['rifa','Rifa / Sorteio'],['bingo','Bingo / Quermesse'],['bazar','Bazar / Venda avulsa'],['outro','Outro']];
+// Um formulário pras duas: doação (fin_doacoes) e festa/rifa (fin_eventos), com os campos do financeiro.
+function formEntrada(col, id) {
+  const lst = col === 'fin_doacoes' ? S.doacoes : S.finEventos;
+  const x = id ? (lst||[]).find(y => y.id === id) : null;
+  if (id && !x) return;
+  const doa = col === 'fin_doacoes', v = k => escapaHtml(x?.[k] ?? '');
+  openModal(`<div class="modal-h"><h3>${x ? 'Editar' : doa ? 'Nova doação' : 'Nova entrada de evento'}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      ${doa ? '' : '<div style="font-size:12px;color:var(--text3);margin-bottom:10px">Festas, rifas, bingos, bazares e qualquer entrada que não seja mensalidade, lojinha ou doação Pix.</div>'}
+      <div class="fi-group"><label>${doa ? 'Nome / identificação' : 'Descrição'}</label><input class="fi" id="ef-nome" value="${v('nome')}" placeholder="${doa ? 'Ex: Maria, Pix automático' : 'Ex: Festa de Xangô, Rifa beneficente'}"/></div>
+      <div class="fi-group"><label>${doa ? 'Valor (R$)' : 'Valor arrecadado (R$)'}</label><input class="fi" id="ef-valor" type="number" step="0.01" min="0" value="${v('valor')}"/></div>
+      ${doa ? '' : `<div class="fi-group"><label>Tipo</label><select class="fi" id="ef-tipo">${TIPO_FESTA.map(([k,l]) => `<option value="${k}" ${(x?.tipo||'festa') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`}
+      <div class="fi-group"><label>Data</label><input class="fi" id="ef-data" type="date" value="${escapaHtml(x?.data || hojeISO())}"/></div>
+      <div class="fi-group"><label>Observação</label><input class="fi" id="ef-obs" value="${v('obs')}"/></div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="ef-ok">Salvar</button></div>`);
+  $('#ef-ok').onclick = async () => {
+    const nome = $('#ef-nome').value.trim(), valor = parseFloat($('#ef-valor').value);
+    if (isNaN(valor) || valor <= 0 || (!doa && !nome)) { toast(doa ? 'Informe o valor' : 'Preencha nome e valor','err'); return; }
+    const dados = { nome: doa ? (nome || 'Anônimo') : nome, valor, data: $('#ef-data').value, obs: $('#ef-obs').value.trim() };
+    if (!doa) dados.tipo = $('#ef-tipo').value;
+    // ts manda no mês (financeiro e resumo somam por ele); editar não muda.
+    if (!x) dados.ts = serverTimestamp();
+    try {
+      if (x) await updateDoc(doc(dbPvd,col,x.id), dados); else await addDoc(collection(dbPvd,col), dados);
+      closeModal(); recontarMes(x ? mesSP(x.ts) : cicloAtual()); toast(doa ? 'Doação registrada' : 'Entrada registrada','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+function apagarEntrada(col, id) {
+  const x = ((col === 'fin_doacoes' ? S.doacoes : S.finEventos)||[]).find(y => y.id === id); if (!x) return;
+  confirmar(`Remover <b>${escapaHtml(x.nome || 'Anônimo')}</b> (${reais(x.valor)})?`, async () => {
+    try { await deleteDoc(doc(dbPvd,col,id)); recontarMes(mesSP(x.ts)); toast('Removido','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+// Uma gira fechada, com a conta da consignação. Markup do renderGiras do financeiro.
+function cartaoGira(c) {
+  const r = fecharGira(c, S.vendasPer || []);
+  // Data da gira é a da agenda (`data`), não abertoEm; o T00:00 evita cair no dia anterior.
+  const noite = c.data ? new Date(c.data+'T00:00:00') : (c.abertoEm || c.fechadoEm);
+  const quando = noite ? noite.toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'long'}) : '';
+  const fechouNoutroDia = !!(noite && c.fechadoEm && noite.toDateString() !== c.fechadoEm.toDateString());
+  const devedores = Object.values(r.porFilho).sort((a,b) => b.valor - a.valor);
+  const metodos = Object.entries(r.porMetodo).sort((a,b) => b[1] - a[1]);
+  const num = (l, v, cor='') => `<div style="flex:1;min-width:110px;background:var(--glass2);padding:11px 13px"><div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3);font-weight:700">${l}</div><div style="font-size:15px;font-weight:700;margin-top:3px${cor?`;color:${cor}`:''}">${reais(v)}</div></div>`;
+  return `<div class="card" style="margin-bottom:14px">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div><div style="font-size:15.5px;font-weight:700">${escapaHtml(c.nome || 'Evento')}</div>
+        <div style="font-size:12px;color:var(--text3);margin-top:2px">${quando} · ${r.vendas.length} venda${r.vendas.length===1?'':'s'} · ${r.itens} ite${r.itens===1?'m':'ns'}${fechouNoutroDia ? ` · caixa fechou ${c.fechadoEm.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} do dia seguinte` : ''}</div></div>
+      <div style="text-align:right"><div style="font-size:22px;font-weight:800;color:var(--green);line-height:1">${reais(r.total)}</div><div style="font-size:11px;color:var(--text3)">entrou no caixa</div></div>
+    </div>
+    ${r.total === 0 ? '<div style="font-size:13px;color:var(--text3);margin-top:12px">Nenhuma venda registrada nesta gira.</div>' : `
+    <div style="display:flex;gap:1px;background:var(--border);border-radius:10px;overflow:hidden;margin-top:14px;flex-wrap:wrap">
+      ${num('Custo', r.custo)}${num('Repasse', r.repasse, 'var(--amber,#e0a800)')}${num('Ficou pra casa', r.casa, 'var(--green)')}</div>
+    <div style="font-size:11.5px;color:var(--text3);margin-top:8px">${metodos.map(([m,v]) => `${escapaHtml(m)}: ${reais(v)}`).join(' · ')}</div>
+    ${devedores.length ? `<div style="margin-top:16px">
+      <div style="font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3);font-weight:700;margin-bottom:8px">A casa deve pra quem vendeu</div>
+      ${devedores.map(f => `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--border)">
+        <div style="font-size:13.5px">${escapaHtml(f.nome)}<span style="font-size:11.5px;color:var(--text3)"> · ${f.itens} unidade${f.itens===1?'':'s'}</span></div>
+        <div style="font-size:14px;font-weight:700;color:var(--amber,#e0a800)">${reais(f.valor)}</div></div>`).join('')}
+      <div style="font-size:11.5px;color:var(--text3);margin-top:9px">O pagamento do repasse é registrado no PDV, na aba Repasses: é por pessoa, não por gira.</div></div>` : ''}`}
+  </div>`;
+}
+
 function setEntradas(campo, valor) {
   if (campo === 'rapido') {
     const n = Number(valor);
@@ -9554,9 +9677,11 @@ function renderEntradas(c) {
   const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const brl = v => 'R$ ' + (Number(v)||0).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 });
   const { de, ate } = _ent;
+  ligarEntradasPeriodo(de, ate);
   const todas = linhasDeEntrada({
     mensalidades: S.mensalidades, atendimentos: S.atendimentos, solicitacoes: S.solicitacoes,
     pedidos: S.pedidos, inscricoes: S.eventoInscricoes, eventos: S.eventos,
+    doacoes: S.doacoes, festas: S.finEventos, vendas: S.vendasPer, caixas: S.caixasPer,
   });
   const noPeriodo = todas.filter(l => l.data && l.data >= de && l.data <= ate);
   const L = _ent.grupo ? noPeriodo.filter(l => l.grupo === _ent.grupo) : noPeriodo;
@@ -9570,6 +9695,28 @@ function renderEntradas(c) {
   const th = 'text-align:left;padding:8px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text3)';
   const td = 'padding:8px;border-bottom:1px solid var(--border)';
   const tabela = (cab, linhas) => `<table style="width:100%;border-collapse:collapse;font-size:13.5px"><tr>${cab.map((h,i) => `<th style="${th}${i?';text-align:right':''}">${h}</th>`).join('')}</tr>${linhas}</table>`;
+  const tab = S.entTab, noPer = xs => (xs||[]).filter(x => { const d = x.ts.toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}); return d >= de && d <= ate; });
+  const fechadas = (S.caixasPer||[]).filter(x => x.status === 'fechado').sort((a,b) => String(b.data||'').localeCompare(String(a.data||'')));
+  const doacoesPer = noPer(S.doacoes), festasPer = noPer(S.finEventos);
+  const abas = `<div class="tabs" style="margin-bottom:14px">${[['resumo','Resumo'],['doacoes',`Doações · ${doacoesPer.length}`],['festas',`Festas e rifas · ${festasPer.length}`],['giras',`Giras · ${fechadas.length}`]].map(([k,l]) =>
+    `<button class="${tab===k?'active':''}" onclick="window._app.setEntTab('${k}')">${l}</button>`).join('')}</div>`;
+  const novo = tab === 'doacoes' ? `<button class="btn btn-sm btn-primary" onclick="window._app.formEntrada('fin_doacoes')">Nova doação</button>`
+    : tab === 'festas' ? `<button class="btn btn-sm btn-primary" onclick="window._app.formEntrada('fin_eventos')">Nova entrada</button>` : '';
+  const mais = (col, x) => `<div class="li-actions" style="align-items:center;gap:6px"><details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>
+      <button class="btn btn-sm" onclick="window._app.formEntrada('${col}','${escapaJs(x.id)}')">Editar</button>
+      <button class="btn btn-sm" onclick="window._app.apagarEntrada('${col}','${escapaJs(x.id)}')">Apagar</button></div></details></div>`;
+  const linhaManual = (col, x, sub, cor) => `<div class="list-item" style="align-items:center">
+      <div class="li-main"><div class="li-name">${escapaHtml(x.nome || 'Anônimo')}</div><div class="li-meta"><span>${x.ts.toLocaleDateString('pt-BR')}</span>${sub}${x.obs ? `<span>${escapaHtml(x.obs)}</span>` : ''}</div></div>
+      <div style="font-weight:600;white-space:nowrap;color:${cor}">${reais(x.valor)}</div>${mais(col, x)}</div>`;
+  const carregando = '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>';
+  let corpo = null;
+  if (tab === 'doacoes') corpo = !S.doacoes ? carregando : `<div class="card">${doacoesPer.map(x => linhaManual('fin_doacoes', x, '', 'var(--blue)')).join('')
+      || '<div class="empty"><div class="empty-t">Nenhuma doação no período</div></div>'}</div>`;
+  else if (tab === 'festas') corpo = !S.finEventos ? carregando : `<div class="card">${festasPer.map(x => linhaManual('fin_eventos', x,
+      `<span style="color:var(--gold);font-weight:600">${(TIPO_FESTA.find(t => t[0] === x.tipo)||[,'Evento'])[1].split(' /')[0]}</span>`, 'var(--gold)')).join('')
+      || '<div class="empty"><div class="empty-t">Nenhuma festa ou rifa no período</div></div>'}</div>`;
+  else if (tab === 'giras') corpo = (!S.caixasPer || !S.vendasPer) ? carregando : (fechadas.map(cartaoGira).join('')
+      || '<div class="card"><div class="empty"><div class="empty-t">Nenhuma gira fechada no período</div><div class="empty-s">O relatório aparece quando o PDV fecha o caixa do evento.</div></div></div>');
 
   c.innerHTML = `
     <div class="page-head">
@@ -9584,13 +9731,15 @@ function renderEntradas(c) {
         <button class="btn btn-sm" onclick="window._app.setEntradas('rapido',-1)">Este mês</button>
         <input type="date" class="fi" value="${de}" max="${ate}" onchange="window._app.setEntradas('de',this.value)" style="padding:6px 8px">
         <input type="date" class="fi" value="${ate}" min="${de}" onchange="window._app.setEntradas('ate',this.value)" style="padding:6px 8px">
+        ${novo}
       </div>
     </div>
+    ${abas}${corpo !== null ? corpo : `
 
     <div class="grid grid-4" style="margin-bottom:20px">
       <div class="metric" style="--clr:var(--green)"><div class="ml">Total</div><div class="mv">${brl(total)}</div><div class="mh">${L.length} pagamentos</div></div>
       <div class="metric" style="--clr:var(--gold)"><div class="ml">Mensalidade</div><div class="mv">${brl(mens)}</div><div class="mh">pelo checkout da área do filho</div></div>
-      <div class="metric" style="--clr:var(--blue)"><div class="ml">Fora mensalidade</div><div class="mv">${brl(total-mens)}</div><div class="mh">jogos, produtos, eventos</div></div>
+      <div class="metric" style="--clr:var(--blue)"><div class="ml">Fora mensalidade</div><div class="mv">${brl(total-mens)}</div><div class="mh">lojinha, doações, festas, jogos, produtos</div></div>
       <div class="metric" style="--clr:var(--amber)"><div class="ml">Via checkout</div><div class="mv">${brl(checkout)}</div><div class="mh">${brl(total-checkout)} manual</div></div>
     </div>
 
@@ -9614,7 +9763,7 @@ function renderEntradas(c) {
       <div class="card-h"><div class="card-title">Pagamentos</div></div>
       ${L.length ? tabela(['Data','Quem','Item','Como','Valor'], [...L].sort((a,b) => a.data < b.data ? 1 : -1).map(l => `<tr><td style="${td}">${l.data.slice(8)}/${l.data.slice(5,7)}</td><td style="${td};text-align:right">${esc(l.nome)}</td><td style="${td};text-align:right">${esc(l.item)}</td><td style="${td};text-align:right">${esc(l.metodo)}</td><td style="${td};text-align:right">${brl(l.valor)}</td></tr>`).join('')) : '<div class="empty"><div class="empty-s">—</div></div>'}
       <div style="font-size:12px;color:var(--text3);margin-top:10px">Mensalidade marcada à mão no financeiro não entra: lá ela não tem data nem valor.</div>
-    </div>`;
+    </div>`}`;
 }
 
 function renderInteligencia(c) {
@@ -11222,6 +11371,7 @@ window._app = {
   marcarPagoSemPedido,
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
+  setEntTab: k => { S.entTab = k; renderRoute(); }, formEntrada, apagarEntrada,
   mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
   setGastoTab: k => { S.gastoTab = k; renderRoute(); }, baixaConta, formGasto, apagarGasto, formDivida, pagarDivida,
   filtroReemb: k => { S.reembTab = k; renderRoute(); }, aprovarReembolso, pagarReembolso, rejeitarReembolso, apagarReembolso,

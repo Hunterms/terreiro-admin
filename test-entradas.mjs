@@ -1,4 +1,4 @@
-import { linhasDeEntrada, somarPor } from './entradas.js';
+import { linhasDeEntrada, somarPor, fecharGira } from './entradas.js';
 import assert from 'node:assert';
 const L = linhasDeEntrada({
   mensalidades: [
@@ -28,4 +28,24 @@ assert.deepStrictEqual(somarPor(L,'grupo').map(g=>[g.chave,g.total]),
   [['Jogos e consultas',300],['Mensalidade',200],['Produtos (filhos)',50],['Eventos',40],['Produtos',30]]);
 assert.strictEqual(L.find(l=>l.item==='Festa de Exu').data, '2026-11-15');
 assert.strictEqual(L[0].metodo, 'checkout · pix');
+
+// Doação, festa e lojinha entram; venda estornada não.
+const X = linhasDeEntrada({
+  doacoes: [{ nome:'', valor:50, ts:'2026-12-02T15:00:00Z' }],
+  festas: [{ nome:'Rifa de Natal', tipo:'rifa', valor:120, ts:'2026-12-03T15:00:00Z' }],
+  caixas: [{ id:'c1', nome:'Gira de Exu' }],
+  vendas: [{ eventoId:'c1', total:30, method:'pix', ts:'2026-12-05T23:00:00Z' }, { eventoId:'c1', total:99, cancelada:true, ts:'2026-12-05T23:00:00Z' }],
+});
+assert.deepStrictEqual(X.map(l => [l.grupo, l.valor, l.nome || l.item]), [['Doações',50,'Anônimo'],['Festas e rifas',120,'Rifa'],['Lojinha (PDV)',30,'Gira de Exu']]);
+
+// Consignação: repasse fixo por unidade, lido do item; estornada fora.
+const G = fecharGira({ id:'c1' }, [
+  { eventoId:'c1', total:100, custoTotal:20, method:'pix', items:[{ qty:2, filho_id:'f1', filho_nome:'Ana', valor_repasse:15 }, { qty:1 }] },
+  { eventoId:'c1', total:50, method:'dinheiro', items:[{ qty:1, filho_id:'f1', filho_nome:'Ana', valor_repasse:10 }] },
+  { eventoId:'c1', total:999, cancelada:true, items:[{ qty:9, filho_id:'f1', valor_repasse:50 }] },
+  { eventoId:'c2', total:70 },
+]);
+assert.deepStrictEqual([G.total, G.custo, G.repasse, G.casa, G.itens], [150, 20, 40, 90, 4]);
+assert.deepStrictEqual(G.porFilho.f1, { nome:'Ana', valor:40, itens:3 });
+assert.deepStrictEqual(G.porMetodo, { pix:100, dinheiro:50 });
 console.log('ok');

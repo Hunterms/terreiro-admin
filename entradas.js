@@ -7,13 +7,16 @@
 //   adm_solicitacoes         pago_automatico sem atendimento ainda (pagou, Pai não aprovou)
 //   vendas_pedidos           status 'confirmado' ou pago_automatico
 //   evento_inscricoes        status 'pago'
+//   fin_doacoes, fin_eventos  tudo (lançado à mão no financeiro), data = ts
+//   sales                    venda do PDV, menos a estornada (cancelada)
 //
 // O toggle manual da mensalidade (fin_pagamentos/{ciclo}) fica de fora: é um
 // booleano sem data nem valor, então não cabe num filtro por dia.
 
 const dia = v => {
   if (!v) return '';
-  const d = typeof v === 'string' ? new Date(v)
+  const d = v instanceof Date ? v
+    : typeof v === 'string' ? new Date(v)
     : v.toDate ? v.toDate()
     : v.seconds ? new Date(v.seconds * 1000) : null;
   if (!d || isNaN(d)) return '';
@@ -26,7 +29,8 @@ const metodoDe = x => x.pago_automatico
   ? `checkout · ${x.metodo_pagamento === 'pix' ? 'pix' : 'cartão'}`
   : ((x.status_pagamento || '').replace('pago_', '') || x.metodo_pagamento || 'manual');
 
-export function linhasDeEntrada({ mensalidades = [], atendimentos = [], solicitacoes = [], pedidos = [], inscricoes = [], eventos = [] }) {
+export function linhasDeEntrada({ mensalidades = [], atendimentos = [], solicitacoes = [], pedidos = [], inscricoes = [], eventos = [],
+  doacoes = [], festas = [], vendas = [], caixas = [] }) {
   const L = [];
   const push = (x, grupo, item, nome, dataPag) => {
     const v = valorDe(x);
@@ -52,6 +56,16 @@ export function linhasDeEntrada({ mensalidades = [], atendimentos = [], solicita
   for (const i of inscricoes) if (i.status === 'pago')
     push(i, 'Eventos', nomeEv[i.evento_id] || 'Evento', i.nome, i.pagoEm || i.criadoEm);
 
+  // O mês do financeiro e do resumo é o do ts (quando foi lançado), não o campo data.
+  const TIPO_FESTA = { festa:'Festa', rifa:'Rifa', bingo:'Bingo', bazar:'Bazar', outro:'Outro' };
+  for (const d of doacoes) if (Number(d.valor) > 0)
+    L.push({ data: dia(d.ts), grupo: 'Doações', item: 'Doação', nome: d.nome || 'Anônimo', valor: Number(d.valor), metodo: 'pix', mensalidade: false });
+  for (const e of festas) if (Number(e.valor) > 0)
+    L.push({ data: dia(e.ts), grupo: 'Festas e rifas', item: e.nome || TIPO_FESTA[e.tipo] || 'Evento', nome: TIPO_FESTA[e.tipo] || 'Evento', valor: Number(e.valor), metodo: 'manual', mensalidade: false });
+  const nomeCaixa = Object.fromEntries(caixas.map(c => [c.id, c.nome || 'Gira']));
+  for (const v of vendas) if (!v.cancelada && Number(v.total) > 0)
+    L.push({ data: dia(v.ts), grupo: 'Lojinha (PDV)', item: nomeCaixa[v.eventoId] || 'Lojinha', nome: '', valor: Number(v.total), metodo: v.method || 'outro', mensalidade: false });
+
   return L;
 }
 
@@ -65,4 +79,30 @@ export function somarPor(linhas, chave) {
     m.set(k, t);
   }
   return [...m.values()].sort((a, b) => b.total - a.total);
+}
+
+// Fechamento da gira, copiado do financeiro (js/app.js, fecharGira).
+// A REGRA DA CONSIGNAÇÃO: item consignado tem filho_id e valor_repasse, um
+// valor FIXO por unidade que volta pro filho; o resto fica pra casa. A venda
+// guarda o repasse do momento, então se lê do item, nunca do produto atual.
+// Venda estornada (cancelada) fica fora.
+export function fecharGira(caixa, sales = []) {
+  const vendas = sales.filter(v => v.eventoId === caixa.id && !v.cancelada);
+  const total = vendas.reduce((t, v) => t + (Number(v.total) || 0), 0);
+  const custo = vendas.reduce((t, v) => t + (Number(v.custoTotal) || 0), 0);
+  const porMetodo = {};
+  vendas.forEach(v => { const m = v.method || 'outro'; porMetodo[m] = (porMetodo[m] || 0) + (Number(v.total) || 0); });
+  // Repasse por filho, item a item: é o item que carrega de quem é.
+  const porFilho = {};
+  let itens = 0;
+  vendas.forEach(v => (v.items || []).forEach(i => {
+    itens += Number(i.qty) || 0;
+    if (!i.filho_id) return;
+    const devido = (Number(i.valor_repasse) || 0) * (Number(i.qty) || 0);
+    if (devido <= 0) return;
+    const f = porFilho[i.filho_id] = porFilho[i.filho_id] || { nome: i.filho_nome || '(sem nome)', valor: 0, itens: 0 };
+    f.valor += devido; f.itens += Number(i.qty) || 0;
+  }));
+  const repasse = Object.values(porFilho).reduce((t, f) => t + f.valor, 0);
+  return { vendas, total, custo, repasse, casa: total - custo - repasse, porMetodo, porFilho, itens };
 }
