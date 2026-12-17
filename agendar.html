@@ -90,6 +90,22 @@ h1 .accent{color:var(--gold)}
 .day-card.selected .day,.day-card.selected .dow,.day-card.selected .month{color:#1a1209}
 .day-card.has-slots:not(.disabled):not(.selected)::after{content:'';position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:var(--green)}
 
+/* Mês: só dia com horário livre é botão (padrão do Cruzo). */
+.mes-sem{font-size:10.5px;color:var(--text3);text-transform:uppercase;letter-spacing:.08em;font-weight:700;text-align:center;padding-bottom:4px}
+.day-strip .day-card{min-height:0;aspect-ratio:1;padding:0}
+.day-strip .day-card .day{font-size:16px}
+.day-strip .vazio{aspect-ratio:1}
+.day-strip .day-card.disabled{background:none;opacity:.35}
+.ag-barra{display:flex;align-items:center;gap:12px;margin-top:18px}
+.ag-barra .btn-primary{flex:1;justify-content:center}
+.ag-escolha{font-size:14px;font-weight:700;color:var(--gold)}
+.ag-escolha::first-letter{text-transform:uppercase}
+.ag-aviso{font-size:13px;color:var(--gold);margin-top:10px}
+@media (max-width:640px){
+  /* sticky e não fixed: o .card tem backdrop-filter, que prende o fixed dentro dele */
+  .ag-barra{position:sticky;bottom:max(12px, env(safe-area-inset-bottom));z-index:30;background:#1a1410;border:1px solid var(--border2);border-radius:14px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+}
+
 /* Slots */
 .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .slot{padding:11px 14px;background:var(--glass2);border:1px solid var(--border2);border-radius:8px;cursor:pointer;font-size:14px;font-weight:600;color:var(--text);text-align:center;font-family:var(--font);transition:all .12s}
@@ -564,9 +580,9 @@ function renderPasso3() {
     <div class="card">
       <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>Escolha data e horário</h2>
       <div class="week-nav">
-        <button class="cal-btn" id="cal-prev">◀ Anterior</button>
+        <button class="cal-btn" id="cal-prev" aria-label="Mês anterior">‹</button>
         <h3 id="cal-range">—</h3>
-        <button class="cal-btn" id="cal-next">Próxima ▶</button>
+        <button class="cal-btn" id="cal-next" aria-label="Próximo mês">›</button>
       </div>
       <div class="day-strip" id="day-strip"></div>
 
@@ -575,14 +591,11 @@ function renderPasso3() {
         <div class="slots" id="slots-grid"></div>
       </div>
 
-      <div id="resumo-final" style="margin-top:18px;padding:14px;background:rgba(212,168,67,0.1);border:1px solid rgba(212,168,67,0.3);border-radius:10px;display:none">
-        <div style="font-size:13px;color:var(--text2);margin-bottom:4px">Você escolheu:</div>
-        <div id="resumo-quando" style="font-size:15px;font-weight:700;color:var(--gold);text-transform:capitalize"></div>
-      </div>
-
-      <div style="display:flex;justify-content:space-between;margin-top:18px;gap:10px">
-        <button class="btn" onclick="window._app.voltar()">← Voltar</button>
-        <button class="btn btn-primary" id="btn-agendar" disabled style="opacity:.5;cursor:not-allowed">Agendar →</button>
+      <div class="ag-aviso" id="ag-aviso" hidden>Escolha um horário pra seguir.</div>
+      <div class="ag-barra">
+        <button class="btn" onclick="window._app.voltar()" aria-label="Voltar">←</button>
+        <span class="ag-escolha" id="resumo-quando">Escolha um horário</span>
+        <button class="btn btn-primary" id="btn-agendar">Agendar →</button>
       </div>
     </div>
   `;
@@ -598,14 +611,7 @@ function renderPasso3() {
     }
   }
   // Se há data selecionada fora da semana atual, re-âncora a viewStart pra ela
-  if(APP.dataSel) {
-    const selD = new Date(APP.dataSel+'T00:00:00');
-    const viewD = new Date(APP.viewStart+'T00:00:00');
-    const viewEnd = new Date(viewD); viewEnd.setDate(viewD.getDate()+6);
-    if(selD < viewD || selD > viewEnd) {
-      APP.viewStart = APP.dataSel;
-    }
-  }
+  APP.viewStart = (APP.dataSel || APP.viewStart).slice(0,7) + '-01';
   renderDayStrip();
   if(APP.linkOcupado) {
     APP.linkOcupado = false;
@@ -613,8 +619,9 @@ function renderPasso3() {
   }
   $('#cal-prev').onclick = () => navSemana(-1);
   $('#cal-next').onclick = () => navSemana(1);
+  // Botão sempre ativo (Cruzo): cinza sem motivo à vista parece quebrado.
   $('#btn-agendar').onclick = () => {
-    if(!APP.dataSel || !APP.horaSel) return;
+    if(!APP.dataSel || !APP.horaSel) { $('#ag-aviso').hidden = false; return; }
     APP.passo = 4;
     renderPasso();
   };
@@ -622,45 +629,35 @@ function renderPasso3() {
   if(APP.dataSel) atualizarSlots();
 }
 
+// O calendário mostra o mês inteiro, e só dia com horário livre é botão
+// (padrão do Cruzo). viewStart é o dia 1 do mês visto. Limite de 60 dias.
 function renderDayStrip() {
-  const startD = new Date(APP.viewStart+'T00:00:00');
-  const dias = [];
-  for(let i=0; i<7; i++) {
-    const d = new Date(startD);
-    d.setDate(startD.getDate()+i);
-    dias.push(d);
-  }
-  $('#cal-range').textContent = `${dias[0].toLocaleDateString('pt-BR',{day:'2-digit',month:'short'})} – ${dias[6].toLocaleDateString('pt-BR',{day:'2-digit',month:'short'})}`;
+  const [a, m] = APP.viewStart.split('-').map(Number);
+  const mesStr = `${a}-${String(m).padStart(2,'0')}`;
+  $('#cal-range').textContent = new Date(a, m-1, 15).toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
   const hoje = new Date(); hoje.setHours(0,0,0,0);
-  const startMs = startD.getTime();
-  $('#cal-prev').disabled = startMs <= hoje.getTime();
-  $('#cal-next').disabled = startMs >= hoje.getTime() + 60*86400000;
   const hojeStr = hoje.toLocaleDateString('en-CA');
-  const dowAb = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+  const limite = new Date(hoje.getTime() + 60*86400000).toLocaleDateString('en-CA');
+  $('#cal-prev').disabled = mesStr <= hojeStr.slice(0,7);
+  $('#cal-next').disabled = `${mesStr}-31` >= limite;
   const dur = APP.servico.duracao_min || 60;
-  let html = '';
-  for(const dt of dias) {
-    const dStr = dt.toLocaleDateString('en-CA');
-    const ehHoje = dStr === hojeStr;
-    const slots = gerarSlots(dStr, dur);
-    const algumLivre = slots.some(s => !s.busy);
-    const passado = dStr < hojeStr;
-    const disabled = passado || slots.length === 0 || !algumLivre;
-    const sel = APP.dataSel === dStr;
+  const primeiro = new Date(a, m-1, 1).getDay();
+  const total = new Date(a, m, 0).getDate();
+  let html = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(d => `<div class="mes-sem">${d}</div>`).join('') + '<div class="vazio"></div>'.repeat(primeiro);
+  for(let n = 1; n <= total; n++) {
+    const dStr = `${mesStr}-${String(n).padStart(2,'0')}`;
+    const livre = dStr >= hojeStr && dStr <= limite && gerarSlots(dStr, dur).some(x => !x.busy);
     const klass = ['day-card'];
-    if(disabled) klass.push('disabled');
-    if(ehHoje) klass.push('today');
-    if(sel) klass.push('selected');
-    if(!disabled && algumLivre) klass.push('has-slots');
-    const mesAb = dt.toLocaleDateString('pt-BR',{month:'short'}).replace('.','').toLowerCase();
-    html += `<div class="${klass.join(' ')}" ${disabled?'':`data-d="${dStr}"`}><div class="dow">${dowAb[dt.getDay()]}</div><div class="day">${dt.getDate()}</div><div class="month">${mesAb}</div></div>`;
+    if(!livre) klass.push('disabled'); else klass.push('has-slots');
+    if(dStr === hojeStr) klass.push('today');
+    if(APP.dataSel === dStr) klass.push('selected');
+    html += `<div class="${klass.join(' ')}" ${livre ? `data-d="${dStr}" role="button" tabindex="0"` : ''}><div class="day">${n}</div></div>`;
   }
   $('#day-strip').innerHTML = html;
   document.querySelectorAll('.day-card[data-d]').forEach(el => {
     el.onclick = () => {
       APP.dataSel = el.dataset.d;
-      APP.horaSel = null; // reset hora ao trocar dia
-      // Update somente o strip + slots, sem re-render geral (anti-flicker)
+      APP.horaSel = null;
       atualizarStripSelecao();
       atualizarSlots();
     };
@@ -680,7 +677,7 @@ function atualizarSlots() {
   if(!sec || !APP.dataSel) return;
   const dur = APP.servico.duracao_min || 60;
   const slots = gerarSlots(APP.dataSel, dur);
-  const titulo = `<strong style="color:var(--text);text-transform:capitalize">${fmtData(APP.dataSel)}</strong> · slots de ${dur} min`;
+  const titulo = `<strong class="ag-escolha" style="color:var(--text)">${fmtData(APP.dataSel)}</strong> · slots de ${dur} min`;
   if(slots.length === 0) {
     $('#slots-title').innerHTML = titulo;
     $('#slots-grid').innerHTML = '<div class="slots-empty">Nenhum horário nesse dia.</div>';
@@ -695,7 +692,9 @@ function atualizarSlots() {
     }).join('');
     document.querySelectorAll('#slots-grid .slot[data-h]:not(.busy)').forEach(b => {
       b.onclick = () => {
-        APP.horaSel = b.dataset.h;
+        // Tocar de novo no mesmo horário cancela a escolha (Cruzo).
+        APP.horaSel = APP.horaSel === b.dataset.h ? null : b.dataset.h;
+        $('#ag-aviso').hidden = true;
         window.visita?.('horario', { servico: APP.servico?.nome });
         // Atualiza só visual dos slots + resumo final
         document.querySelectorAll('#slots-grid .slot').forEach(el => el.classList.toggle('selected', el.dataset.h === APP.horaSel));
@@ -707,43 +706,17 @@ function atualizarSlots() {
 }
 
 function atualizarResumoFinal() {
-  const box = $('#resumo-final');
-  const btn = $('#btn-agendar');
-  if(!box || !btn) return;
-  if(APP.dataSel && APP.horaSel) {
-    box.style.display = '';
-    $('#resumo-quando').textContent = `${fmtData(APP.dataSel)} · ${APP.horaSel}`;
-    btn.disabled = false;
-    btn.style.opacity = '1';
-    btn.style.cursor = 'pointer';
-  } else {
-    box.style.display = 'none';
-    btn.disabled = true;
-    btn.style.opacity = '.5';
-    btn.style.cursor = 'not-allowed';
-  }
+  const el = $('#resumo-quando');
+  if(!el) return;
+  el.textContent = APP.dataSel && APP.horaSel ? `${fmtData(APP.dataSel)} · ${APP.horaSel}` : 'Escolha um horário';
 }
 
+// Mês anterior/seguinte. Mantém o nome navSemana pra não mexer nos botões.
 function navSemana(delta) {
-  const d = new Date(APP.viewStart+'T00:00:00');
-  d.setDate(d.getDate() + delta*7);
+  const [a, m] = APP.viewStart.split('-').map(Number);
+  const d = new Date(a, m-1+delta, 1);
   APP.viewStart = d.toLocaleDateString('en-CA');
   renderDayStrip();
-  // Se data atual saiu da janela, limpa seleção + slots
-  const inView = (() => {
-    const start = new Date(APP.viewStart+'T00:00:00');
-    const end = new Date(start); end.setDate(start.getDate()+6);
-    if(!APP.dataSel) return false;
-    const sel = new Date(APP.dataSel+'T00:00:00');
-    return sel >= start && sel <= end;
-  })();
-  if(!inView) {
-    APP.dataSel = null;
-    APP.horaSel = null;
-    $('#slots-title').innerHTML = 'Clica numa data acima pra ver os horários';
-    $('#slots-grid').innerHTML = '';
-    atualizarResumoFinal();
-  }
 }
 
 // ── PASSO 4: dados (modal) ────────────────────────────────────────────────
