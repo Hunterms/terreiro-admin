@@ -828,16 +828,16 @@ $('#login-form').addEventListener('submit', async e => {
   btn.disabled = true;
   btn.textContent = 'Entrando...';
   try {
-    // Login primário: terreiro-pvd
+    // Login no terreiro-candieiro ANTES do pvd: o login do pvd dispara o
+    // onAuthStateChanged, que liga os ouvintes; se `eventos` liga sem auth no
+    // candieiro, a regra (list só logado) mata o ouvinte com permission-denied.
+    // Falhar aqui não bloqueia: sem conta lá, só eventos não funcionam.
+    let semCand = null;
+    try { await signInWithEmailAndPassword(authCand, email, pwd); }
+    catch(eCand) { semCand = eCand; }
     await signInWithEmailAndPassword(authPvd, email, pwd);
-    // Login secundário: terreiro-candieiro (mesmas credenciais)
-    // Se falhar, mostra warning mas não bloqueia — pode ser que usuário ainda
-    // não tenha criado conta no project candieiro. Sem auth lá, escritas em
-    // `eventos` vão falhar.
-    try {
-      await signInWithEmailAndPassword(authCand, email, pwd);
-    } catch(eCand) {
-      console.warn('Não autenticou no terreiro-candieiro:', eCand.code, eCand.message);
+    if (semCand) {
+      console.warn('Não autenticou no terreiro-candieiro:', semCand.code, semCand.message);
       setTimeout(() => {
         toast('⚠️ Sem acesso ao project terreiro-candieiro — eventos não poderão ser criados. Crie o mesmo usuário lá.', 'err');
       }, 800);
@@ -866,6 +866,8 @@ onAuthStateChanged(authPvd, async user => {
     $('#login-screen').classList.add('show');
     return;
   }
+  // Recarga: a sessão do candieiro volta sozinha, mas depois. Espera ela.
+  await authCand.authStateReady();
   const { role, filhoDoc } = await detectRole(user);
   if(!role) {
     toast('Usuário sem permissão de acesso','err');
@@ -991,7 +993,7 @@ function attachListeners() {
       if (p.status === 'confirmado' && p.pago_automatico && !p.confirmadoEm && (p.pagoEm||'') >= '2026-11-02') p.status = 'pendente';
       return p; });
     atualizarBadgePedidos();
-    if (['pedidos','produtos'].includes(S.route)) renderRoute();
+    if (['pedidos','produtos','dashboard'].includes(S.route)) renderRoute();
   }));
   ouvir('adm_solicitacoes_rec', () => onSnapshot(query(collection(dbPvd,'adm_solicitacoes'), where('criadoEm','>=',_diasAtras(60))), snap => {
     if (_ligados.has('adm_solicitacoes')) return;
@@ -2081,8 +2083,9 @@ function montarResumoDoDia() {
 // derivado do dado (ninguém cadastra pendência), tem contagem, e leva direto
 // pra onde se resolve. Zerou, some. Número da casa fica no fim, não no topo.
 // Ordem = urgência: o que tem gente esperando, depois dinheiro, depois a casa.
-// O Hoje mostra só duas coisas, decisão da casa em 27/11: pedido de consulta
-// pra aprovar e pagamento vencido. O resto mora na tela própria.
+// O Hoje mostra só o que pede ação de vendas (Hunter, 17/12): pedido de
+// consulta, pedido da loja e pagamento vencido. Mais as consultas do dia.
+// Conta, tarefa, gira e PDV moram na tela própria.
 function montarFila() {
   const dm = d => d ? `${d.slice(8,10)}/${d.slice(5,7)}` : '';
   const nomes = (xs, f, n=3) => xs.slice(0,n).map(f).join(' · ') + (xs.length > n ? ` · +${xs.length-n}` : '');
@@ -2094,7 +2097,19 @@ function montarFila() {
   const devendo = semPagamentoHa3Dias();
   if (devendo.length) fila.push({ cor:'red', titulo: plural(devendo.length,'pagamento vencido','pagamentos vencidos'),
     sub: nomes(devendo, x => `${escapaHtml((x.nome||'').split(' ')[0])} ${dm(x.data)}`), rota:'solicitacoes', acao:'Cobrar com prazo' });
+  const loja = (S.pedidos||[]).filter(p => (p.status||'pendente') === 'pendente');
+  if (loja.length) fila.push({ cor:'gold', titulo: plural(loja.length,'pedido da loja','pedidos da loja') + ' pra aprovar',
+    sub: nomes(loja, p => escapaHtml((p.nome||'').split(' ')[0] || 'sem nome')), rota:'pedidos', acao:'Ver pedidos' });
   return fila;
+}
+
+// Consultas de hoje: mesma regra do montarResumoDoDia, pra bater com a notificação.
+function agendaDeHoje() {
+  const xs = montarResumoDoDia().consultas;
+  return `<div class="card" style="margin-top:18px"><div class="card-h"><div class="card-title">Consultas de hoje</div><a href="#agenda" style="font-size:12.5px;color:var(--text2);text-decoration:none">Agenda ›</a></div>
+    ${xs.length ? xs.map(a => `<div style="display:flex;gap:12px;padding:9px 0;border-top:1px solid var(--border);font-size:14px">
+      <b style="min-width:46px">${a.hora||'--:--'}</b><span style="flex:1">${escapaHtml(a.consulente_nome||'—')}</span><span style="color:var(--text2);font-size:12.5px">${_atendLabel(a)}</span></div>`).join('')
+      : '<div style="font-size:13.5px;color:var(--text2)">Nenhuma consulta marcada pra hoje.</div>'}</div>`;
 }
 
 function renderDashboard(c) {
@@ -2122,7 +2137,8 @@ function renderDashboard(c) {
       <div class="card" style="text-align:center;padding:28px 20px">
         <div style="font-size:17px;font-weight:700">Tudo em dia</div>
         <div style="font-size:13.5px;color:var(--text2);margin-top:6px">Nenhum pedido pra aprovar e nenhum pagamento vencido.</div>
-      </div>`}`;
+      </div>`}
+    ${agendaDeHoje()}`;
 }
 
 function renderVisitas(c) {
