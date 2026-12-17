@@ -80,7 +80,7 @@
         Ajustes <span class="nav-n" style="display:none"></span>
       </button>
       <div hidden>
-        <span id="sol-badge"></span><span id="ped-badge"></span><span id="contas-badge"></span><span id="acessos-badge"></span>
+        <span id="sol-badge"></span><span id="ped-badge"></span><span id="contas-badge"></span><span id="acessos-badge"></span><span id="reemb-badge"></span>
       </div>
     </nav>
 
@@ -292,6 +292,7 @@ const POR_ROTA = {
   escalas: ['adm_disponibilidade','adm_escalas','eventos'],
   despensa: ['adm_despensa'],
   contas: ['fin_gastos','fin_gastos_pagos'],
+  reembolsos: ['fin_reembolsos'],
   visao: [],   // lê só adm_resumo/{mes}, ligado pela própria tela
   // Agenda e Pedidos leem dos últimos 60 dias em diante (27/11, cota): o
   // histórico inteiro, relido a cada aba parada 30 min, era o grosso do dia.
@@ -947,7 +948,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso'];
+  'grupos','links','importar','dados','uso','reembolsos'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1228,6 +1229,15 @@ function attachListeners() {
       badgeContas();
       if(['contas','dashboard'].includes(S.route)) renderRoute();
     }));
+
+    // Reembolsos: o form público (/reembolso.html) cria, aqui se julga.
+    // Liga só com a aba aberta, então o badge do menu aparece depois da 1ª visita.
+    ouvir('fin_reembolsos', () => onSnapshot(query(collection(dbPvd,'fin_reembolsos'), orderBy('criadoEm','desc')), snap => {
+      S.reembolsos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      const n = S.reembolsos.filter(r => (r.status||'pendente') === 'pendente').length, el = $('#reemb-badge');
+      if (el) { el.textContent = n; el.style.display = n ? '' : 'none'; badgeGrupos(); }
+      if (S.route === 'reembolsos') renderRoute();
+    }));
   }
 }
 
@@ -1268,7 +1278,7 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['contas','Contas'],['entradas','Entradas']],
+  dinheiro:    [['visao','Visão geral'],['contas','Contas'],['entradas','Entradas'],['reembolsos','Reembolsos']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
 // Aba com 3º elemento não aparece: é detalhe de outra aba (acende ela) e
@@ -1276,7 +1286,7 @@ const GRUPOS = {
 const abasVisiveis = g => GRUPOS[g].filter(a => !a[2]);
 // Quem conta o quê: os spans escondidos do menu são preenchidos pelas funções
 // de sempre; aqui só se soma por item.
-const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', contas:'contas-badge', acessos:'acessos-badge' };
+const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', contas:'contas-badge', acessos:'acessos-badge', reembolsos:'reemb-badge' };
 function grupoDaRota(r) { return Object.keys(GRUPOS).find(g => GRUPOS[g].some(([x]) => x === r)); }
 function abaDoGrupo(g) {
   let r = null; try { r = localStorage.getItem('aba:' + g); } catch {}
@@ -1344,6 +1354,7 @@ function renderRoute() {
     case 'escalas':       return renderEscalas(c);
     case 'despensa':      return renderDespensa(c);
     case 'contas':        return renderContas(c);
+    case 'reembolsos':    return renderReembolsos(c);
     case 'visao':         return renderVisaoDinheiro(c);
     case 'mensalidades':  return renderMensalidades(c);
     case 'agenda':        return renderAgenda(c);
@@ -5920,6 +5931,101 @@ function renderContas(c) {
         ${gastos.filter(g => !Number(g.dia_venc)).length ? `<div style="font-size:12px;color:var(--text3);margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">${gastos.filter(g=>!Number(g.dia_venc)).length} conta${gastos.filter(g=>!Number(g.dia_venc)).length===1?'':'s'} sem dia de vencimento — não entram no lembrete. O dia se define no financeiro.</div>` : ''}
       </div>`}
   `;
+}
+
+// ── DINHEIRO · REEMBOLSOS (UNIFICACAO fase 3, painel 3) ────────────────────
+// Copiado do financeiro (js/app.js, REEMBOLSOS). Aprovar já lança o gasto
+// avulso (é quando a casa assume a despesa); pagar só registra o PIX feito.
+S.reembTab = S.reembTab || 'pendente';
+const REEMB_CHIP = { pendente:['Pendente','chip-amber'], aprovado:['Aprovado','chip-blue'], pago:['Pago','chip-green'], rejeitado:['Rejeitado',''] };
+function renderReembolsos(c) {
+  const todos = S.reembolsos;
+  const cab = `<div class="page-head"><div><div class="page-title">Reembolsos</div>
+      <div class="page-sub">Pedidos do formulário público <a href="https://terreirodocandieiro.com.br/reembolso.html" target="_blank" rel="noopener" style="color:var(--gold)">reembolso.html</a></div></div></div>`;
+  if (!todos) { c.innerHTML = cab + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>'; return; }
+  const st = r => r.status || 'pendente';
+  const por = k => todos.filter(r => st(r) === k);
+  const soma = xs => xs.reduce((s,r) => s + (Number(r.valor)||0), 0);
+  const num = (v, l, cor='') => `<div style="min-width:110px"><div style="font-size:20px;font-weight:700${cor?`;color:${cor}`:''}">${v}</div><div style="font-size:12px;color:var(--text3)">${l}</div></div>`;
+  const stats = `<div class="card" style="margin-bottom:14px;display:flex;gap:18px;flex-wrap:wrap">
+      ${num(por('pendente').length, `pendentes · ${reais(soma(por('pendente')))}`, 'var(--gold)')}
+      ${num(por('aprovado').length, `a pagar · ${reais(soma(por('aprovado')))}`, 'var(--blue,#3498db)')}
+      ${num(por('pago').length, `pagos · ${reais(soma(por('pago')))}`, 'var(--green)')}
+      ${num(por('rejeitado').length, 'rejeitados', 'var(--text3)')}</div>`;
+  const tab = S.reembTab;
+  const tabs = `<div class="tabs" style="margin-bottom:12px">${[['pendente','Pendentes'],['aprovado','Aprovados'],['pago','Pagos'],['rejeitado','Rejeitados'],['todos','Todos']].map(([k,l]) =>
+    `<button class="${tab===k?'active':''}" onclick="window._app.filtroReemb('${k}')">${l} (${k==='todos'?todos.length:por(k).length})</button>`).join('')}</div>`;
+  const lista = tab === 'todos' ? todos : por(tab);
+  const linha = r => {
+    const id = escapaJs(r.id), s = st(r), [rot, cls] = REEMB_CHIP[s] || REEMB_CHIP.pendente;
+    const criado = r.criadoEm?.toDate ? r.criadoEm.toDate().toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}) : '—';
+    const tel = String(r.tel||'').replace(/\D/g,''), wa = tel.length === 10 || tel.length === 11 ? '55'+tel : tel;
+    // Sem pedir comprovante: decisão do Pai em 01/08, valor e descrição bastam.
+    const msgPago = `Oi ${String(r.nome||'').split(' ')[0]}, fiz o PIX do seu reembolso (${reais(r.valor)}). Confere aí!`;
+    let acao = '', mais = '';
+    if (s === 'pendente') acao = `<button class="btn btn-sm btn-primary" onclick="window._app.aprovarReembolso('${id}')">Aprovar</button>`;
+    else if (s === 'aprovado') acao = `<button class="btn btn-sm btn-primary" onclick="window._app.pagarReembolso('${id}')">Marcar pago</button>`;
+    else if (s === 'pago' && wa) acao = `<a class="btn btn-sm btn-primary" href="https://wa.me/${wa}?text=${encodeURIComponent(msgPago)}" target="_blank" rel="noopener">Avisar pagamento</a>`;
+    if (s === 'pendente' || s === 'aprovado') mais += `<button class="btn btn-sm" onclick="window._app.rejeitarReembolso('${id}')">Rejeitar</button>`;
+    mais += `<button class="btn btn-sm" onclick="window._app.apagarReembolso('${id}')">Apagar</button>`;
+    return `<div class="list-item" style="align-items:center">
+      <div class="li-main">
+        <div class="li-name">${escapaHtml(r.nome||'?')} <span class="chip ${cls}">${rot}</span></div>
+        <div style="font-size:13px;color:var(--text2);margin-top:3px">${escapaHtml(r.descricao||'')}</div>
+        <div class="li-meta"><span>${criado}${r.data_compra ? ' · compra ' + fmt.dataBr(r.data_compra) : ''}</span>
+          ${r.tel ? `<span>📱 ${escapaHtml(r.tel)}</span>` : ''}${r.email ? `<span>✉️ ${escapaHtml(r.email)}</span>` : ''}
+          ${r.onde_comprou ? `<span>🏪 ${escapaHtml(r.onde_comprou)}</span>` : ''}${r.finalidade ? `<span>🎯 ${escapaHtml(r.finalidade)}</span>` : ''}</div>
+        <div style="font-size:12.5px;margin-top:6px"><b style="color:var(--gold)">PIX</b> <span style="font-family:monospace;user-select:all">${escapaHtml(r.pix_chave||'não informou, combinar a devolução')}</span>${r.pix_titular ? ` <span style="color:var(--text3)">· ${escapaHtml(r.pix_titular)}</span>` : ''}</div>
+        ${r.obs_admin ? `<div style="font-size:12px;color:var(--text3);font-style:italic;margin-top:4px">admin: ${escapaHtml(r.obs_admin)}</div>` : ''}
+      </div>
+      <div style="font-weight:700;white-space:nowrap">${reais(r.valor)}</div>
+      <div class="li-actions" style="align-items:center;gap:6px">${acao}
+        <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${mais}</div></details></div>
+    </div>`;
+  };
+  c.innerHTML = cab + stats + tabs + `<div class="card">${lista.length ? lista.map(linha).join('')
+    : `<div class="empty"><div class="empty-t">Nenhum reembolso ${tab === 'todos' ? 'cadastrado' : REEMB_CHIP[tab][0].toLowerCase()}</div></div>`}</div>`;
+}
+function aprovarReembolso(id) {
+  const r = S.reembolsos.find(x => x.id === id); if (!r) return;
+  confirmar(`Aprovar reembolso de ${reais(r.valor)} pra ${escapaHtml(r.nome)}?<br><span style="font-size:13px;color:var(--text3)">Lança um gasto avulso no mês atual.</span>`, async () => {
+    try {
+      await updateDoc(doc(dbPvd,'fin_reembolsos',id), { status:'aprovado', aprovadoEm: serverTimestamp(), atualizadoEm: serverTimestamp() });
+      await addDoc(collection(dbPvd,'fin_gastos_avulso'), {
+        nome: `Reembolso · ${r.nome}`, valor: r.valor, cat: 'reembolso',
+        obs: `${r.descricao}${r.finalidade ? ' — '+r.finalidade : ''}${r.pix_chave ? ` (PIX: ${r.pix_chave})` : ''}`,
+        data: r.data_compra || hojeISO(), reembolso_id: id, ts: serverTimestamp(),
+      });
+      recontarMes(cicloAtual());
+      toast('Reembolso aprovado · gasto registrado','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+function pagarReembolso(id) {
+  const r = S.reembolsos.find(x => x.id === id); if (!r) return;
+  confirmar(`Marcar reembolso de ${reais(r.valor)} pra ${escapaHtml(r.nome)} como pago?<br><span style="font-size:13px;color:var(--text3)">Use depois de fazer o PIX.</span>`, async () => {
+    try { await updateDoc(doc(dbPvd,'fin_reembolsos',id), { status:'pago', pagoEm: serverTimestamp(), atualizadoEm: serverTimestamp() }); toast('Reembolso marcado como pago','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+function rejeitarReembolso(id) {
+  const r = S.reembolsos.find(x => x.id === id); if (!r) return;
+  openModal(`<div class="modal-h"><h3>Rejeitar reembolso de ${escapaHtml(r.nome)}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c"><div class="fi-group"><label>Por quê? (opcional, vira observação)</label><input class="fi" id="rb-motivo"/></div></div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-danger" id="rb-ok">Rejeitar</button></div>`);
+  $('#rb-ok').onclick = async () => {
+    const motivo = $('#rb-motivo').value.trim();
+    closeModal();
+    try { await updateDoc(doc(dbPvd,'fin_reembolsos',id), { status:'rejeitado', obs_admin: motivo || null, atualizadoEm: serverTimestamp() }); toast('Reembolso rejeitado','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+function apagarReembolso(id) {
+  const r = S.reembolsos.find(x => x.id === id); if (!r) return;
+  confirmar(`Apagar o reembolso de ${escapaHtml(r.nome)}? O gasto avulso já lançado fica.`, async () => {
+    try { await deleteDoc(doc(dbPvd,'fin_reembolsos',id)); toast('Removido','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
 }
 
 // Duas coisas diferentes chamadas "lembrete", e por isso duas abas:
@@ -10967,6 +11073,7 @@ window._app = {
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
   mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
+  filtroReemb: k => { S.reembTab = k; renderRoute(); }, aprovarReembolso, pagarReembolso, rejeitarReembolso, apagarReembolso,
   enviarCobranca, dispararCobrancas, abrirModeloCobranca, salvarModeloCobranca, abrirBotConfig, salvarBotConfig, abrirQR, MSG_DEFAULT,
   deletarPedido,
   reenviarEmailsPendentes, cobrarPedidoPorEmail, abrirFichaEmergencia, copiarLinkDePost,
