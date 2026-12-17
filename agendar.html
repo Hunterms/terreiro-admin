@@ -409,7 +409,7 @@ function gerarSlots(dataStr, dur) {
     for(let m = ini; m + dur <= fim; m += dur) {
       const hora = fromMin(m);
       const ts = new Date(`${dataStr}T${hora}:00-03:00`).getTime();
-      const busy = !slotLivre(dataStr, hora, dur) || (!j.livre && ts < minBookable); // j.livre: admin abriu em cima da hora
+      const busy = !slotLivre(dataStr, hora, dur) || ts < Date.now() || (!j.livre && ts < minBookable); // j.livre: admin abriu em cima da hora, mas horário que já passou nunca abre
       slots.push({ hora, busy });
     }
   }

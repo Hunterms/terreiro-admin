@@ -6305,7 +6305,7 @@ async function painelVagasSite() {
       for(let m = toMin(a.hora); m < toMin(a.hora) + (a.dur||60); m += 15) oc.add(`${a.data} ${fromMin(m)}`);
     });
     const minB = Date.now() + antec*3600*1000;
-    const livre = (ds, m, j) => !oc.has(`${ds} ${fromMin(m)}`) && (j.livre || new Date(`${ds}T${fromMin(m)}:00-03:00`).getTime() >= minB);
+    const livre = (ds, m, j) => !oc.has(`${ds} ${fromMin(m)}`) && new Date(`${ds}T${fromMin(m)}:00-03:00`).getTime() >= (j.livre ? Date.now() : minB);
 
     const dias = [];
     for(let d = new Date(hoje); d <= fim; d.setDate(d.getDate()+1)) {
