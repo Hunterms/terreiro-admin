@@ -66,6 +66,7 @@ Princípio: cada aba é uma rota que já existe. `garantirRota()` já liga só a
 7. Conferir no Chrome, no domínio: as 27 abas abrem, badge soma, hash antigo cai na aba certa, celular (390px).
 
 ### Fase 1b · Caixa única e Hoje
+Feita em 17/12: aba Pedidos (`caixa`) junta consulta e loja; Consultas e Loja viraram abas escondidas, o #hash antigo acende Pedidos. Hoje ficou só com ação de vendas e as consultas do dia (Hunter, 17/12: conta, tarefa, gira e PDV não entram).
 1. Aba Pedidos de Vendas junta consulta e loja (etiqueta Consulta/Loja), uma ação dourada por linha, o resto no ⋯.
 2. Hoje vira painel do dia: pra decidir, agenda de hoje, próxima gira e escala, casa (tarefas, disponibilidade), dinheiro vencido.
 

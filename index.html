@@ -298,6 +298,7 @@ const POR_ROTA = {
   // um pedido: ver precisa(). Mês antigo da agenda: carregarMesAgenda().
   agenda: ['adm_atendimentos_rec','eventos','adm_servicos','cfg_numeros'],
   solicitacoes: ['adm_atendimentos_rec','adm_servicos'],
+  caixa: ['adm_atendimentos_rec','adm_servicos','vendas_produtos'],
   consulentes: ['adm_atendimentos','adm_consulentes','adm_servicos'],
   servicos: ['adm_servicos'],
   'config-agendamento': ['adm_atendimentos_rec','eventos','adm_servicos'],
@@ -324,7 +325,7 @@ function _ligar(nome) {
   try { S.unsubs.push(_ouvintes[nome]()); } finally { _ouvindoAgora = null; }
 }
 // A lista de filhos liga em toda tela que não está aqui (quase todas usam).
-const SEM_FILHOS = ['dashboard','visitas','agenda','solicitacoes','consulentes','servicos','config-agendamento'];
+const SEM_FILHOS = ['dashboard','visitas','agenda','solicitacoes','caixa','consulentes','servicos','config-agendamento'];
 function _precisa(rota) { const r = POR_ROTA[rota]; return r === '*' ? Object.keys(_ouvintes) : [...SEMPRE, ...(SEM_FILHOS.includes(rota) ? [] : ['fin_filhos']), ...(r || [])]; }
 /** Várias consultas, um resultado: junta por id. Devolve um unsubscribe só. */
 function _juntar(consultas, aoMudar) {
@@ -938,7 +939,7 @@ async function togglePush() {
 // Rota vinda do #hash, se for uma que existe. Nome desconhecido devolve null
 // pra cair no default em vez de mostrar "página não encontrada".
 const ROTAS_VALIDAS = ['dashboard','filhos','funcoes','kanban','controle-disp','calendario',
-  'escalas','despensa','contas','agenda','solicitacoes','consulentes','servicos','config-agendamento',
+  'escalas','despensa','contas','agenda','solicitacoes','caixa','consulentes','servicos','config-agendamento',
   'produtos','pedidos','inteligencia','visitas','avisos','lembretes','perguntas',
   'meu-dashboard','minhas-escalas','disponibilidade','avisos-filho',
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
@@ -993,19 +994,19 @@ function attachListeners() {
       if (p.status === 'confirmado' && p.pago_automatico && !p.confirmadoEm && (p.pagoEm||'') >= '2026-11-02') p.status = 'pendente';
       return p; });
     atualizarBadgePedidos();
-    if (['pedidos','produtos','dashboard'].includes(S.route)) renderRoute();
+    if (['pedidos','produtos','dashboard','caixa'].includes(S.route)) renderRoute();
   }));
   ouvir('adm_solicitacoes_rec', () => onSnapshot(query(collection(dbPvd,'adm_solicitacoes'), where('criadoEm','>=',_diasAtras(60))), snap => {
     if (_ligados.has('adm_solicitacoes')) return;
     S.solicitacoes = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     if (typeof atualizarBadgeSolicitacoes === 'function') atualizarBadgeSolicitacoes();
-    if (['dashboard','solicitacoes','agenda'].includes(S.route)) renderRoute();
+    if (['dashboard','solicitacoes','agenda','caixa'].includes(S.route)) renderRoute();
   }));
   ouvir('adm_atendimentos_rec', () => onSnapshot(query(collection(dbPvd,'adm_atendimentos'), where('data','>=',_isoAtras(60))), snap => {
     _atdRec = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     if (_ligados.has('adm_atendimentos')) return;
     _montarAtend();
-    if (['dashboard','solicitacoes','agenda','config-agendamento'].includes(S.route)) renderRoute();
+    if (['dashboard','solicitacoes','agenda','config-agendamento','caixa'].includes(S.route)) renderRoute();
   }));
   ouvir('adm_escalas_rec', () => onSnapshot(query(collection(dbPvd,'adm_escalas'), where('data','>=',_isoAtras(1))), snap => {
     if (_ligados.has('adm_escalas')) return;
@@ -1139,7 +1140,7 @@ function attachListeners() {
   // Produtos de vendas externas (festas, cursos, lojinha pontual…)
   ouvir('vendas_produtos', () => onSnapshot(collection(dbPvd,'vendas_produtos'), snap => {
     S.produtos = snap.docs.map(d => ({ id:d.id, ...d.data() })).sort((a,b) => (a.ordem||999)-(b.ordem||999));
-    if(['produtos','pedidos','dashboard'].includes(S.route)) renderRoute();
+    if(['produtos','pedidos','dashboard','caixa'].includes(S.route)) renderRoute();
   }));
 
   // Pedidos vindos do form público vendas.html (só admin precisa ver)
@@ -1155,7 +1156,7 @@ function attachListeners() {
         if (p.status === 'confirmado' && p.pago_automatico && !p.confirmadoEm && (p.pagoEm||'') >= '2026-11-02') p.status = 'pendente';
         return p;
       });
-      if(['pedidos','dashboard','produtos','entradas'].includes(S.route)) renderRoute();
+      if(['pedidos','dashboard','produtos','entradas','caixa'].includes(S.route)) renderRoute();
       atualizarBadgePedidos();
       // Re-render modal de pagamentos do produto se estiver aberto
       if(window._app && window._app.renderPagProd) window._app.renderPagProd();
@@ -1185,7 +1186,7 @@ function attachListeners() {
   ouvir('cfg_agendamento', () => onSnapshot(doc(dbPvd,'adm_config','agendamento'), snap => {
     if(snap.exists()) S.cfgAgendamento = snap.data();
     if(snap.metadata.hasPendingWrites) publicarAgendaLogo(); else if(!snap.metadata.fromCache) conferirAgendaPublica();
-    if(['solicitacoes','agenda'].includes(S.route)) renderRoute();
+    if(['solicitacoes','agenda','caixa'].includes(S.route)) renderRoute();
     if(S.route === 'config-agendamento' && $('#pausas-painel')) $('#pausas-painel').innerHTML = painelPausas();
   }));
 
@@ -1203,7 +1204,7 @@ function attachListeners() {
 
     ouvir('adm_solicitacoes', () => onSnapshot(collection(dbPvd,'adm_solicitacoes'), snap => {
       S.solicitacoes = snap.docs.map(d => ({ id:d.id, ...d.data() }));
-      if(['solicitacoes','agenda','dashboard','entradas'].includes(S.route)) renderRoute();
+      if(['solicitacoes','agenda','dashboard','entradas','caixa'].includes(S.route)) renderRoute();
     }));
 
     // Mensalidade paga pelo checkout da área do filho (o Worker escreve)
@@ -1260,25 +1261,29 @@ function badgeContas() {
 // Fonte única pro menu, pras abas, pra barra do celular e pros badges.
 const GRUPOS = {
   hoje:        [['dashboard','Hoje']],
-  vendas:      [['solicitacoes','Pedidos de consulta'],['pedidos','Pedidos da loja'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes']],
+  vendas:      [['caixa','Pedidos'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes'],
+                ['solicitacoes','Consultas','caixa'],['pedidos','Loja','caixa']],
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
   dinheiro:    [['contas','Contas'],['entradas','Entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
+// Aba com 3º elemento não aparece: é detalhe de outra aba (acende ela) e
+// continua rota, pro #hash de notificação antigo chegar.
+const abasVisiveis = g => GRUPOS[g].filter(a => !a[2]);
 // Quem conta o quê: os spans escondidos do menu são preenchidos pelas funções
 // de sempre; aqui só se soma por item.
 const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', contas:'contas-badge', acessos:'acessos-badge' };
 function grupoDaRota(r) { return Object.keys(GRUPOS).find(g => GRUPOS[g].some(([x]) => x === r)); }
 function abaDoGrupo(g) {
   let r = null; try { r = localStorage.getItem('aba:' + g); } catch {}
-  return GRUPOS[g].some(([x]) => x === r) ? r : GRUPOS[g][0][0];
+  return abasVisiveis(g).some(([x]) => x === r) ? r : GRUPOS[g][0][0];
 }
-function numDaRota(r) { const el = BADGE_DA_ROTA[r] && document.getElementById(BADGE_DA_ROTA[r]); return el && el.style.display !== 'none' ? Number(el.textContent) || 0 : 0; }
+function numDaRota(r) { if (r === 'caixa') return numDaRota('solicitacoes') + numDaRota('pedidos'); const el = BADGE_DA_ROTA[r] && document.getElementById(BADGE_DA_ROTA[r]); return el && el.style.display !== 'none' ? Number(el.textContent) || 0 : 0; }
 function badgeGrupos() {
   document.querySelectorAll('#nav-admin [data-grupo]').forEach(b => {
-    const n = GRUPOS[b.dataset.grupo].reduce((s, [r]) => s + numDaRota(r), 0);
+    const n = abasVisiveis(b.dataset.grupo).reduce((s, [r]) => s + numDaRota(r), 0);
     const el = b.querySelector('.nav-n'); el.textContent = n; el.style.display = n ? '' : 'none';
   });
   document.querySelectorAll('#route-tabs [data-aba]').forEach(b => {
@@ -1289,10 +1294,11 @@ function badgeGrupos() {
 function desenharAbas() {
   const box = document.getElementById('route-tabs'); if (!box) return;
   const g = S.role === 'admin' && grupoDaRota(S.route);
-  const abas = g ? GRUPOS[g] : [];
+  const abas = g ? abasVisiveis(g) : [];
+  const pai = g && (GRUPOS[g].find(a => a[0] === S.route) || [])[2];
   const ext = g === 'dinheiro' ? '<a class="grupo-ext" href="https://financeiro.terreirodocandieiro.com.br" target="_blank" rel="noopener">Financeiro ↗</a>' : '';
   box.innerHTML = abas.length > 1 ? `<div class="grupo-tabs">${abas.map(([r, rot]) =>
-    `<button data-aba="${r}" class="${r === S.route ? 'active' : ''}" onclick="window._app.irAba('${r}')">${rot}<small style="display:none"></small></button>`).join('')}${ext}</div>` : '';
+    `<button data-aba="${r}" class="${r === S.route || r === pai ? 'active' : ''}" onclick="window._app.irAba('${r}')">${rot}<small style="display:none"></small></button>`).join('')}${ext}</div>` : '';
   badgeGrupos();
 }
 
@@ -1338,6 +1344,7 @@ function renderRoute() {
     case 'contas':        return renderContas(c);
     case 'agenda':        return renderAgenda(c);
     case 'solicitacoes':  return renderSolicitacoes(c);
+    case 'caixa':         return renderCaixa(c);
     case 'consulentes':   return renderConsulentes(c);
     case 'servicos':      return renderServicos(c);
     case 'config-agendamento': return renderConfigAgendamento(c);
@@ -2093,13 +2100,13 @@ function montarFila() {
   const fila = [];
   const sols = (S.solicitacoes||[]).filter(x => x.status === 'pendente');
   if (sols.length) fila.push({ cor:'gold', titulo: plural(sols.length,'pedido de consulta','pedidos de consulta') + ' pra aprovar',
-    sub: nomes(sols, x => `${escapaHtml((x.nome||'').split(' ')[0])} ${dm(x.data)}`), rota:'solicitacoes', acao:'Ver pedidos' });
+    sub: nomes(sols, x => `${escapaHtml((x.nome||'').split(' ')[0])} ${dm(x.data)}`), rota:'caixa', acao:'Ver pedidos' });
   const devendo = semPagamentoHa3Dias();
   if (devendo.length) fila.push({ cor:'red', titulo: plural(devendo.length,'pagamento vencido','pagamentos vencidos'),
     sub: nomes(devendo, x => `${escapaHtml((x.nome||'').split(' ')[0])} ${dm(x.data)}`), rota:'solicitacoes', acao:'Cobrar com prazo' });
   const loja = (S.pedidos||[]).filter(p => (p.status||'pendente') === 'pendente');
   if (loja.length) fila.push({ cor:'gold', titulo: plural(loja.length,'pedido da loja','pedidos da loja') + ' pra aprovar',
-    sub: nomes(loja, p => escapaHtml((p.nome||'').split(' ')[0] || 'sem nome')), rota:'pedidos', acao:'Ver pedidos' });
+    sub: nomes(loja, p => escapaHtml((p.nome||'').split(' ')[0] || 'sem nome')), rota:'caixa', acao:'Ver pedidos' });
   return fila;
 }
 
@@ -8684,6 +8691,57 @@ function renderPedidos(c) {
       </div>
     `}
   `;
+}
+
+// ── PEDIDOS (caixa única, UNIFICACAO 1b) ────────────────────────────────
+// O que espera decisão, consulta e loja juntas, por ordem de chegada. Uma ação
+// dourada por linha; o resto no ⋯. Aguardando pagamento e histórico continuam
+// nas telas de cada um (Consultas, Loja), que esta linka.
+function renderCaixa(c) {
+  atualizarBadgeSolicitacoes(); atualizarBadgePedidos();
+  const pagoPreso = x => x.status === 'aguardando_pagamento' && x.pago_automatico;
+  const cons = (S.solicitacoes||[]).filter(x => x.status === 'pendente' || pagoPreso(x)).map(x => ({ t:'Consulta', x }));
+  const loja = (S.pedidos||[]).filter(p => (p.status||'pendente') === 'pendente').map(p => ({ t:'Loja', x:p }));
+  const itens = [...cons, ...loja].sort((a,b) => (a.x.criadoEm?.seconds||0) - (b.x.criadoEm?.seconds||0));
+  const espera = (S.solicitacoes||[]).filter(x => x.status === 'aguardando_pagamento' && !pagoPreso(x)).length
+    + (S.pedidos||[]).filter(p => p.status === 'aguardando_pagamento').length;
+  const waLoja = p => { const t = (p.tel||'').replace(/\D/g,''); const n = t.length === 10 || t.length === 11 ? '55'+t : t;
+    return n ? `https://wa.me/${n}?text=${encodeURIComponent(`Oi ${(p.nome||'').split(' ')[0]}, recebemos seu pedido pra *${p.produto_nome||'compra'}* (R$ ${p.valor||0}). Tô confirmando aqui!`)}` : null; };
+  const zap = l => l ? `<a class="btn btn-sm" href="${l}" target="_blank" rel="noopener">💬 WhatsApp</a>` : '';
+  const linha = ({ t, x }) => {
+    const id = escapaJs(x.id), ehCons = t === 'Consulta';
+    const oque = ehCons ? `${escapaHtml(x.servico_nome||'Consulta')} · ${x.hora ? `${fmt.data(x.data)} ${x.hora}` : 'sem horário'}` : escapaHtml(x.produto_nome||'?');
+    const valor = ehCons ? (x.valor_proposto||0) : (Number(x.valor)||0);
+    const acao = ehCons ? `<button class="btn btn-sm btn-primary" onclick="window._app.aprovarSolicitacao('${id}')">Aprovar</button>`
+      : `<button class="btn btn-sm btn-primary" onclick="window._app.setPedidoStatus('${id}','confirmado')">Confirmar</button>`;
+    const mais = ehCons
+      ? zap(linkWaConfirmacao(x)) + (_naoPago(x) ? botaoLinkPagamento('sol', x.id) : '') + botaoPagaNoDia(x)
+        + `<button class="btn btn-sm" onclick="window._app.rejeitarSolicitacao('${id}')">Rejeitar</button>`
+      : zap(waLoja(x)) + (x.email && !x.pago_automatico ? `<button class="btn btn-sm" onclick="window._app.cobrarPedidoPorEmail('${id}')">📧 ${x.email_reserva_enviado_em?'Cobrar de novo':'Cobrar por email'}</button>` : '')
+        + `<button class="btn btn-sm" onclick="window._app.setPedidoStatus('${id}','cancelado')">Cancelar</button>`;
+    return `<div class="list-item" style="align-items:center">
+      <span class="chip ${ehCons ? 'chip-blue' : 'chip-green'}" style="min-width:68px;justify-content:center">${t}</span>
+      <div class="li-main">
+        <div class="li-name">${escapaHtml(x.nome||'(sem nome)')}</div>
+        <div class="li-meta" style="margin-top:3px"><span>${oque}</span><strong style="color:var(--gold)">R$ ${valor}</strong>${chipPagoAuto(x)}${chipPagoSuspeito(x)}
+          ${!x.pago_automatico && x.comprovante_anexado ? '<span class="chip chip-green">comprovante</span>' : ''}
+          ${!x.tel ? '<span style="color:var(--red)">⚠ sem telefone</span>' : ''}
+          <span style="font-size:11px;color:var(--text3);margin-left:auto">${fmt.rel(x.criadoEm)}</span></div>
+        ${x.observacao ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text2);font-style:italic">"${escapaHtml(x.observacao)}"</div>` : ''}
+      </div>
+      <div class="li-actions" style="align-items:center;gap:6px">${acao}
+        <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${mais}</div></details></div>
+    </div>`;
+  };
+  c.innerHTML = `
+    <div class="page-head"><div>
+      <div class="page-title">Pedidos</div>
+      <div class="page-sub">${itens.length ? `${cons.length} de consulta · ${loja.length} da loja pra decidir` : 'Nada pra decidir'}</div>
+    </div><div class="page-actions"><button class="btn btn-primary" onclick="window._app.novaCobranca()">+ Nova cobrança</button></div></div>
+    <div class="card">${itens.length ? itens.map(linha).join('')
+      : '<div class="empty"><div class="empty-t">Nenhum pedido esperando</div><div class="empty-s">Agendamento do site e compra da loja aparecem aqui.</div></div>'}</div>
+    <div style="font-size:13px;color:var(--text2);margin-top:14px">${espera ? `${espera} aguardando pagamento. ` : ''}Cobrança e histórico ficam em
+      <a href="#solicitacoes" style="color:var(--gold)">Consultas ›</a> e <a href="#pedidos" style="color:var(--gold)">Loja ›</a></div>`;
 }
 
 function setPedTab(t) { pedTab = t; renderRoute(); }
