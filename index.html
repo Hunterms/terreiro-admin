@@ -159,7 +159,7 @@
 
    ── OPERAÇÃO ───────────────────────────────────────────────────────────────
    renderKanban · renderCalendario · renderEscalas · renderDespensa ·
-   renderContas
+   renderGastos
 
    ── ATENDIMENTOS DO PAI ────────────────────────────────────────────────────
    renderAgenda · renderSolicitacoes · renderConsulentes · renderServicos ·
@@ -291,7 +291,8 @@ const POR_ROTA = {
   calendario: ['eventos','vendas_produtos'],
   escalas: ['adm_disponibilidade','adm_escalas','eventos'],
   despensa: ['adm_despensa'],
-  contas: ['fin_gastos','fin_gastos_pagos'],
+  gastos: ['fin_gastos','fin_gastos_pagos','fin_dividas'],   // compras e avulsos: ligarGastosMes()
+  contas: ['fin_gastos','fin_gastos_pagos','fin_dividas'],
   reembolsos: ['fin_reembolsos'],
   visao: [],   // lê só adm_resumo/{mes}, ligado pela própria tela
   // Agenda e Pedidos leem dos últimos 60 dias em diante (27/11, cota): o
@@ -948,7 +949,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos'];
+  'grupos','links','importar','dados','uso','reembolsos','gastos'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1222,12 +1223,17 @@ function attachListeners() {
     ouvir('fin_gastos', () => onSnapshot(collection(dbPvd,'fin_gastos'), snap => {
       S.gastos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
       badgeContas();
-      if(['contas','dashboard'].includes(S.route)) renderRoute();
+      if(['gastos','contas','dashboard'].includes(S.route)) renderRoute();
     }));
     ouvir('fin_gastos_pagos', () => onSnapshot(doc(dbPvd,'fin_gastos_pagos', cicloAtual()), snap => {
       S.gastosPagos = snap.exists() ? snap.data() : {};
       badgeContas();
-      if(['contas','dashboard'].includes(S.route)) renderRoute();
+      if(['gastos','contas','dashboard'].includes(S.route)) renderRoute();
+    }));
+
+    ouvir('fin_dividas', () => onSnapshot(collection(dbPvd,'fin_dividas'), snap => {
+      S.dividas = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      if (['gastos','contas'].includes(S.route)) renderRoute();
     }));
 
     // Reembolsos: o form público (/reembolso.html) cria, aqui se julga.
@@ -1278,7 +1284,7 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['contas','Contas'],['entradas','Entradas'],['reembolsos','Reembolsos']],
+  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['contas','Contas','gastos']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
 // Aba com 3º elemento não aparece: é detalhe de outra aba (acende ela) e
@@ -1286,7 +1292,7 @@ const GRUPOS = {
 const abasVisiveis = g => GRUPOS[g].filter(a => !a[2]);
 // Quem conta o quê: os spans escondidos do menu são preenchidos pelas funções
 // de sempre; aqui só se soma por item.
-const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', contas:'contas-badge', acessos:'acessos-badge', reembolsos:'reemb-badge' };
+const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', gastos:'contas-badge', acessos:'acessos-badge', reembolsos:'reemb-badge' };
 function grupoDaRota(r) { return Object.keys(GRUPOS).find(g => GRUPOS[g].some(([x]) => x === r)); }
 function abaDoGrupo(g) {
   let r = null; try { r = localStorage.getItem('aba:' + g); } catch {}
@@ -1353,7 +1359,9 @@ function renderRoute() {
     case 'calendario':    return renderCalendario(c);
     case 'escalas':       return renderEscalas(c);
     case 'despensa':      return renderDespensa(c);
-    case 'contas':        return renderContas(c);
+    // #contas (link do push de conta vencida) cai em Gastos, parte Fixos.
+    case 'contas':        S.gastoTab = 'fixo'; return navigate('gastos');
+    case 'gastos':        return renderGastos(c);
     case 'reembolsos':    return renderReembolsos(c);
     case 'visao':         return renderVisaoDinheiro(c);
     case 'mensalidades':  return renderMensalidades(c);
@@ -5877,60 +5885,200 @@ function renderMensalidades(c) {
     + `<div class="card">${lista.length ? lista.map(linha).join('') : '<div class="empty"><div class="empty-t">Nenhum filho neste filtro</div></div>'}</div>`;
 }
 
-function renderContas(c) {
-  // ── SÓ LEITURA. Marcar pago é do financeiro. ────────────────────────────
-  //
-  // Esta tela nasceu aqui porque o lembrete das 8h chega no admin, e marcar
-  // pago era o gesto seguinte ao aviso. Mas as rules sempre disseram que
-  // `fin_gastos_pagos` é do financeiro (`allow write: if ehFinanceiro()`), e a
-  // tela escrevia lá assim mesmo. Funcionava porque as duas contas são admin —
-  // e é exatamente assim que uma tabela de donos vira mentira.
-  //
-  // O Pai decidiu em 02/08: ato de dinheiro é do financeiro. Aqui fica o
-  // lembrete, que é o que o push precisa ter pra onde levar.
-  const hoje = hojeISO();
-  const diaHoje = Number(hoje.slice(8,10));
-  const pagos = S.gastosPagos || {};
-  const gastos = [...(S.gastos||[])].sort((a,b) =>
-    (Number(a.dia_venc)||99) - (Number(b.dia_venc)||99) || (a.nome||'').localeCompare(b.nome||''));
+// ── DINHEIRO · GASTOS (UNIFICACAO fase 3, painel 4) ────────────────────────
+// Copiado do financeiro (js/app.js, GASTOS e A BAIXA MENSAL). A antiga aba
+// Contas virou a parte Fixos daqui: #contas continua chegando (link do push).
+// Leitura: fixos, baixa e dívidas inteiros (são poucos); compras e avulsos só
+// do mês aberto, por query em ts (cota). A baixa é sempre do mês corrente,
+// como no financeiro: fin_gastos_pagos/{cicloAtual}.
+S.gastoTab = S.gastoTab || 'fixo';
+let _gastosMes = null, _gastosUnsubs = [];
+function ligarGastosMes(mes) {
+  if (_gastosMes === mes) return;
+  _gastosUnsubs.forEach(u => u());
+  _gastosMes = mes; S.gastosVar = undefined; S.gastosAvulso = undefined;
+  const [a,m] = mes.split('-').map(Number);
+  const de = new Date(a, m-1, 1), ate = new Date(a, m, 1);
+  const ouvirMes = (col, chave) => onSnapshot(query(collection(dbPvd,col), where('ts','>=',de), where('ts','<',ate)), snap => {
+    S[chave] = snap.docs.map(d => { const x = d.data(); return { id:d.id, ...x, ts: x.ts?.toDate ? x.ts.toDate() : new Date() }; })
+      .sort((p,q) => q.ts - p.ts);
+    if (['gastos','contas'].includes(S.route)) renderRoute();
+  });
+  _gastosUnsubs = [ouvirMes('fin_gastos_var','gastosVar'), ouvirMes('fin_gastos_avulso','gastosAvulso')];
+}
+const ehFixo = g => !g.subtipo || g.subtipo === 'fixo';
+// Fixo entra em todo mês; o que mudar reconta o aberto e o corrente.
+function recontarGastos() { recontarMes(S.mesDinheiro); if (S.mesDinheiro !== cicloAtual()) recontarMes(cicloAtual()); }
 
-  const emAberto = gastos.filter(g => pagos[g.id] !== true && Number(g.dia_venc));
-  const vencidas = emAberto.filter(g => diaHoje > Number(g.dia_venc));
-  const vencemHoje = emAberto.filter(g => diaHoje === Number(g.dia_venc));
-  const aVencer = emAberto.filter(g => diaHoje < Number(g.dia_venc));
-  const brl = v => `R$ ${(Number(v)||0).toFixed(2).replace('.',',')}`;
+function renderGastos(c) {
+  const mes = S.mesDinheiro;
+  ligarGastosMes(mes);
+  const nomeMes = new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
+  const tab = S.gastoTab;
+  const novo = { fixo:`window._app.formGasto('fin_gastos')`, variavel:`window._app.formGasto('fin_gastos_var')`, avulso:`window._app.formGasto('fin_gastos_avulso')`, dividas:`window._app.formDivida()` }[tab];
+  const cab = `<div class="page-head"><div><div class="page-title">Gastos</div>
+      <div class="page-sub">Fixos, compras, avulsos e dívidas. A baixa das contas fixas é sempre do mês corrente.</div></div>
+    <div class="page-actions" style="align-items:center">
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(-1)">◀</button>
+      <span style="font-weight:600;min-width:150px;text-align:center">${nomeMes}</span>
+      <button class="btn btn-sm" onclick="window._app.mudarMesDinheiro(1)">▶</button>
+      <button class="btn btn-sm btn-primary" onclick="${novo}">${tab === 'dividas' ? 'Nova dívida' : tab === 'fixo' ? 'Nova conta' : 'Lançar'}</button></div></div>`;
+  if (!S.gastos || S.gastosVar === undefined || S.gastosAvulso === undefined || !S.dividas) {
+    c.innerHTML = cab + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>'; return;
+  }
+  const soma = xs => xs.reduce((s,g) => s + (Number(g.valor)||0), 0);
+  const fixos = S.gastos.filter(ehFixo), pagos = S.gastosPagos || {};
+  const totFix = soma(fixos), totVar = soma(S.gastosVar), totAv = soma(S.gastosAvulso), totDiv = soma(S.dividas);
+  const num = (v, l, cor='') => `<div style="min-width:110px"><div style="font-size:20px;font-weight:700${cor?`;color:${cor}`:''}">${v}</div><div style="font-size:12px;color:var(--text3)">${l}</div></div>`;
+  const stats = `<div class="card" style="margin-bottom:14px;display:flex;gap:18px;flex-wrap:wrap">
+      ${num(reais(totFix+totVar+totAv), 'saídas do mês', 'var(--red)')}${num(reais(totFix), 'fixos')}${num(reais(totVar), 'compras')}
+      ${num(reais(totAv), 'avulsos')}${num(reais(totDiv), 'dívidas em aberto', totDiv ? 'var(--red)' : '')}</div>`;
+  const vencidas = contasVencidas().length;
+  const tabs = `<div class="tabs" style="margin-bottom:12px">${[['fixo',`Fixos${vencidas ? ` · ${vencidas} vencida${vencidas===1?'':'s'}` : ''}`],['variavel','Compras'],['avulso','Avulsos'],['dividas','Dívidas']].map(([k,l]) =>
+    `<button class="${tab===k?'active':''}" onclick="window._app.setGastoTab('${k}')">${l}</button>`).join('')}</div>`;
+  const vazio = t => `<div class="empty"><div class="empty-t">${t}</div></div>`;
+  const mais = (itens, acao = '') => `<div class="li-actions" style="align-items:center;gap:6px">${acao}
+      <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${itens}</div></details></div>`;
+  const apagar = (col, g) => `<button class="btn btn-sm" onclick="window._app.apagarGasto('${col}','${escapaJs(g.id)}')">Apagar</button>`;
+  let corpo = '';
 
-  const linha = (g, cor) => `
-    <div class="list-item">
-      <div class="li-date" style="background:transparent;color:${cor};font-size:15px;font-weight:700">${String(g.dia_venc).padStart(2,'0')}</div>
-      <div class="li-main"><div class="li-name">${g.nome}</div></div>
-      <div style="font-weight:600;color:${cor}">${brl(g.valor)}</div>
-    </div>`;
+  if (tab === 'fixo') {
+    // Ordem de vencimento: é a ordem em que se paga. Sem dia vai pro fim.
+    const diaHoje = Number(hojeISO().slice(8,10));
+    const ord = [...fixos].sort((a,b) => (Number(a.dia_venc)||99) - (Number(b.dia_venc)||99) || (a.nome||'').localeCompare(b.nome||''));
+    const totPago = soma(ord.filter(g => pagos[g.id] === true));
+    corpo = `<div class="card"><div class="li-meta" style="margin-bottom:8px;font-size:13px"><span><b style="color:var(--green)">${reais(totPago)}</b> pago</span><span><b>${reais(totFix-totPago)}</b> falta</span></div>
+      ${ord.map(g => {
+        const id = escapaJs(g.id), dia = Number(g.dia_venc) || null, pago = pagos[g.id] === true;
+        // Sem dia não vence: conta sem data não fica vermelha.
+        const vencida = !pago && dia && diaHoje > dia;
+        const cor = pago ? 'var(--green)' : vencida ? 'var(--red)' : dia === diaHoje ? 'var(--amber,#e0a800)' : 'var(--text2)';
+        const st = dia ? (pago ? `pago · vence dia ${dia}` : vencida ? `venceu dia ${dia}` : dia === diaHoje ? 'vence hoje' : `vence dia ${dia}`) : 'sem dia de vencimento, não entra no lembrete';
+        return `<div class="list-item" style="align-items:center;${pago ? 'opacity:.6' : ''}">
+          <div class="li-date" style="background:transparent;color:${cor};font-size:15px;font-weight:700">${dia ? String(dia).padStart(2,'0') : '–'}</div>
+          <div class="li-main"><div class="li-name" style="${pago ? 'text-decoration:line-through' : ''}">${escapaHtml(g.nome)}</div><div class="li-meta"><span style="color:${cor}">${st}</span></div></div>
+          <div style="font-weight:600;white-space:nowrap">${reais(g.valor)}</div>
+          ${mais(`${pago ? `<button class="btn btn-sm" onclick="window._app.baixaConta('${id}',false)">Desfazer baixa</button>` : ''}
+            <button class="btn btn-sm" onclick="window._app.formGasto('fin_gastos','${id}')">Editar</button>${apagar('fin_gastos', g)}`,
+            pago ? '' : `<button class="btn btn-sm btn-primary" onclick="window._app.baixaConta('${id}',true)">Dar baixa</button>`)}</div>`;
+      }).join('') || vazio('Nenhuma conta fixa cadastrada')}</div>`;
+  } else if (tab === 'variavel' || tab === 'avulso') {
+    const col = tab === 'variavel' ? 'fin_gastos_var' : 'fin_gastos_avulso';
+    const lst = tab === 'variavel' ? S.gastosVar : S.gastosAvulso;
+    corpo = `<div class="card">${lst.map(g => `<div class="list-item" style="align-items:center">
+        <div class="li-main"><div class="li-name">${escapaHtml(g.nome)}</div>
+          <div class="li-meta"><span>${g.ts.toLocaleDateString('pt-BR')}</span>${g.cat ? `<span>${escapaHtml(g.cat)}</span>` : ''}${g.obs ? `<span>${escapaHtml(g.obs)}</span>` : ''}</div></div>
+        <div style="font-weight:600;white-space:nowrap">${reais(g.valor)}</div>
+        ${mais(`<button class="btn btn-sm" onclick="window._app.formGasto('${col}','${escapaJs(g.id)}')">Editar</button>${apagar(col, g)}`)}</div>`).join('')
+      || vazio(tab === 'variavel' ? 'Nenhuma compra neste mês' : 'Nenhum gasto avulso neste mês')}</div>`;
+  } else {
+    corpo = `<div class="card">${S.dividas.map(d => {
+      const original = Number(d.valorOriginal||d.valor) || 0, resta = Number(d.valor) || 0, pago = original - resta;
+      const pct = original > 0 ? Math.round(pago/original*100) : 0, quitada = resta <= 0;
+      return `<div class="list-item" style="align-items:center">
+        <div class="li-main"><div class="li-name">${escapaHtml(d.nome)} ${quitada ? '<span class="chip chip-green">quitada</span>' : ''}</div>
+          ${d.obs ? `<div class="li-meta"><span>${escapaHtml(d.obs)}</span></div>` : ''}
+          ${original > resta ? `<div style="margin-top:6px;max-width:320px"><div style="height:4px;background:var(--glass2);border-radius:2px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
+            <div style="font-size:11px;color:var(--text3);margin-top:3px">${reais(pago)} pagos de ${reais(original)} · ${pct}% quitado</div></div>` : ''}</div>
+        <div style="font-weight:600;white-space:nowrap;color:${quitada ? 'var(--green)' : 'var(--red)'}">${quitada ? reais(original) : reais(resta)}</div>
+        ${mais(apagar('fin_dividas', d), quitada ? '' : `<button class="btn btn-sm btn-primary" onclick="window._app.pagarDivida('${escapaJs(d.id)}')">Pagar</button>`)}</div>`;
+    }).join('') || vazio('Nenhuma dívida')}</div>`;
+  }
+  c.innerHTML = cab + stats + tabs + corpo;
+}
 
-  c.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-title">Contas</div>
-        <div class="page-sub">O que vence, e quando. Marcar como paga é no financeiro.</div>
-      </div>
-      <a class="btn btn-primary" href="https://financeiro.terreirodocandieiro.com.br/" target="_blank" rel="noopener" style="text-decoration:none">Abrir financeiro ↗</a>
+async function baixaConta(id, pago) {
+  try { await setDoc(doc(dbPvd,'fin_gastos_pagos', cicloAtual()), { [id]: pago }, { merge:true }); toast(pago ? 'Baixa dada' : 'Baixa desfeita','ok'); }
+  catch (e) { toast('Erro: '+e.message,'err'); }
+}
+// Um formulário pras três coleções; cada uma com os campos que o financeiro grava.
+function formGasto(col, id) {
+  const lst = col === 'fin_gastos' ? S.gastos : col === 'fin_gastos_var' ? S.gastosVar : S.gastosAvulso;
+  const g = id ? lst.find(x => x.id === id) : null;
+  if (id && !g) return;
+  const titulo = { fin_gastos:'conta fixa', fin_gastos_var:'compra', fin_gastos_avulso:'gasto avulso' }[col];
+  const v = k => escapaHtml(g?.[k] ?? '');
+  const cats = [['dispensa','Dispensa / Alimentação'],['limpeza','Limpeza / Higiene'],['ritual','Insumos rituais'],['outro','Outro']];
+  openModal(`<div class="modal-h"><h3>${g ? 'Editar' : 'Nova'} ${titulo}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="fi-group"><label>Descrição</label><input class="fi" id="gf-nome" value="${v('nome')}"/></div>
+      <div class="fi-group"><label>Valor (R$)</label><input class="fi" id="gf-valor" type="number" step="0.01" min="0" value="${v('valor')}"/></div>
+      ${col === 'fin_gastos' ? `<div class="fi-group"><label>Dia do vencimento</label><input class="fi" id="gf-dia" type="number" min="1" max="31" value="${v('dia_venc')}" placeholder="sem dia não entra no lembrete"/></div>` : `
+      <div class="fi-group"><label>Data</label><input class="fi" id="gf-data" type="date" value="${escapaHtml(g?.data || hojeISO())}"/></div>
+      ${col === 'fin_gastos_var' ? `<div class="fi-group"><label>Categoria</label><select class="fi" id="gf-cat">${cats.map(([k,l]) => `<option value="${k}" ${g?.cat === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
+      <div class="fi-group"><label>Observação</label><input class="fi" id="gf-obs" value="${v('obs')}"/></div>`}
     </div>
-
-    ${!gastos.length ? '<div class="empty"><div class="empty-t">Nenhuma conta cadastrada</div><div>O cadastro é no financeiro, em Gastos.</div></div>' : `
-      ${vencidas.length ? `<div class="card" style="margin-bottom:14px;border-color:rgba(231,51,41,.3)">
-        <h3 style="font-size:14px;font-weight:700;color:var(--red);margin:0 0 10px">${vencidas.length} vencida${vencidas.length===1?'':'s'} · ${brl(vencidas.reduce((s,g)=>s+(Number(g.valor)||0),0))}</h3>
-        ${vencidas.map(g => linha(g,'var(--red)')).join('')}
-      </div>` : ''}
-      ${vencemHoje.length ? `<div class="card" style="margin-bottom:14px;border-color:rgba(224,168,0,.3)">
-        <h3 style="font-size:14px;font-weight:700;color:var(--amber,#e0a800);margin:0 0 10px">Vence hoje</h3>
-        ${vencemHoje.map(g => linha(g,'var(--amber,#e0a800)')).join('')}
-      </div>` : ''}
-      <div class="card">
-        <h3 style="font-size:14px;font-weight:700;margin:0 0 10px">${aVencer.length ? 'Ainda vem neste mês' : (vencidas.length || vencemHoje.length) ? 'Mais nada vence neste mês' : 'Nada em aberto neste mês'}</h3>
-        ${aVencer.map(g => linha(g,'var(--text2)')).join('') || ((vencidas.length || vencemHoje.length) ? '' : '<div style="font-size:13px;color:var(--text3)">Tudo que tem data já foi pago.</div>')}
-        ${gastos.filter(g => !Number(g.dia_venc)).length ? `<div style="font-size:12px;color:var(--text3);margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">${gastos.filter(g=>!Number(g.dia_venc)).length} conta${gastos.filter(g=>!Number(g.dia_venc)).length===1?'':'s'} sem dia de vencimento — não entram no lembrete. O dia se define no financeiro.</div>` : ''}
-      </div>`}
-  `;
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="gf-ok">Salvar</button></div>`);
+  $('#gf-ok').onclick = async () => {
+    const nome = $('#gf-nome').value.trim(), valor = parseFloat($('#gf-valor').value);
+    if (!nome || isNaN(valor) || valor < 0) { toast('Preencha descrição e valor','err'); return; }
+    const dados = { nome, valor };
+    if (col === 'fin_gastos') {
+      const dia = $('#gf-dia').value === '' ? null : parseInt($('#gf-dia').value, 10);
+      if (dia !== null && (isNaN(dia) || dia < 1 || dia > 31)) { toast('Dia entre 1 e 31','err'); return; }
+      dados.dia_venc = dia;
+      if (!g) dados.tipo = 'fixo';
+    } else {
+      dados.data = $('#gf-data').value; dados.obs = $('#gf-obs').value.trim();
+      if (col === 'fin_gastos_var') dados.cat = $('#gf-cat').value;
+      // ts manda no mês (é o que o financeiro e o Worker somam); editar não muda.
+      if (!g) dados.ts = serverTimestamp();
+    }
+    try {
+      if (g) await updateDoc(doc(dbPvd,col,g.id), dados); else await addDoc(collection(dbPvd,col), dados);
+      closeModal(); recontarGastos(); toast('Gasto salvo','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+function apagarGasto(col, id) {
+  const lst = { fin_gastos:S.gastos, fin_gastos_var:S.gastosVar, fin_gastos_avulso:S.gastosAvulso, fin_dividas:S.dividas }[col] || [];
+  const g = lst.find(x => x.id === id); if (!g) return;
+  confirmar(`Remover <b>${escapaHtml(g.nome)}</b>?`, async () => {
+    try { await deleteDoc(doc(dbPvd,col,id)); recontarGastos(); toast('Removido','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+function formDivida() {
+  openModal(`<div class="modal-h"><h3>Nova dívida</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="fi-group"><label>Para quem</label><input class="fi" id="dv-nome" placeholder="Nome do credor"/></div>
+      <div class="fi-group"><label>Valor total (R$)</label><input class="fi" id="dv-valor" type="number" step="0.01" min="0"/></div>
+      <div class="fi-group"><label>Observação</label><input class="fi" id="dv-obs" placeholder="Ex: empréstimo de dezembro"/></div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="dv-ok">Salvar</button></div>`);
+  $('#dv-ok').onclick = async () => {
+    const nome = $('#dv-nome').value.trim(), valor = parseFloat($('#dv-valor').value), obs = $('#dv-obs').value.trim();
+    if (!nome || isNaN(valor)) { toast('Preencha os campos','err'); return; }
+    try { await addDoc(collection(dbPvd,'fin_dividas'), { nome, valor, valorOriginal: valor, obs }); closeModal(); recontarGastos(); toast('Dívida registrada','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+// Pagamento parcial: abate o saldo e lança o valor como gasto avulso do mês.
+function pagarDivida(id) {
+  const d = S.dividas.find(x => x.id === id); if (!d) return;
+  const original = Number(d.valorOriginal||d.valor) || 0, resta = Number(d.valor) || 0;
+  openModal(`<div class="modal-h"><h3>Registrar pagamento</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="card" style="margin-bottom:12px;font-size:13px"><b>${escapaHtml(d.nome)}</b><br>Saldo atual: <b style="color:var(--red)">${reais(resta)}</b>
+        ${original > resta ? `<div style="font-size:12px;color:var(--text3)">Já pago: ${reais(original-resta)} de ${reais(original)}</div>` : ''}</div>
+      <div class="fi-group"><label>Valor pago agora (R$)</label><input class="fi" id="pd-valor" type="number" step="0.01" min="0"/></div>
+      <div class="fi-group"><label>Data do pagamento</label><input class="fi" id="pd-data" type="date" value="${hojeISO()}"/></div>
+      <div class="fi-group"><label>Observação</label><input class="fi" id="pd-obs" placeholder="Ex: transferência bancária"/></div>
+      <div style="font-size:12px;color:var(--text3)">O valor sai do saldo da dívida e entra como gasto avulso.</div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="pd-ok">Confirmar pagamento</button></div>`);
+  $('#pd-ok').onclick = async () => {
+    const pagamento = parseFloat($('#pd-valor').value), data = $('#pd-data').value, obs = $('#pd-obs').value.trim();
+    if (isNaN(pagamento) || pagamento <= 0) { toast('Informe o valor pago','err'); return; }
+    const novoSaldo = Math.max(0, resta - pagamento);
+    try {
+      await updateDoc(doc(dbPvd,'fin_dividas',id), { valor: novoSaldo, valorOriginal: original });
+      await addDoc(collection(dbPvd,'fin_gastos_avulso'), { nome: `Pagamento dívida — ${d.nome}`, valor: pagamento,
+        obs: obs || `Abatimento de dívida${novoSaldo === 0 ? ' (quitada)' : ''}`, data, ts: serverTimestamp() });
+      closeModal(); recontarGastos();
+      toast(novoSaldo === 0 ? `Dívida com ${d.nome} quitada!` : `${reais(pagamento)} abatidos. Restam ${reais(novoSaldo)}`, 'ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
 }
 
 // ── DINHEIRO · REEMBOLSOS (UNIFICACAO fase 3, painel 3) ────────────────────
@@ -5958,7 +6106,9 @@ function renderReembolsos(c) {
   const lista = tab === 'todos' ? todos : por(tab);
   const linha = r => {
     const id = escapaJs(r.id), s = st(r), [rot, cls] = REEMB_CHIP[s] || REEMB_CHIP.pendente;
-    const criado = r.criadoEm?.toDate ? r.criadoEm.toDate().toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}) : '—';
+    // criadoEm vem Timestamp ou texto ISO, conforme quem gravou: aceita os dois.
+    const dc = r.criadoEm?.toDate ? r.criadoEm.toDate() : r.criadoEm ? new Date(r.criadoEm) : null;
+    const criado = dc && !isNaN(dc) ? dc.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}) : '—';
     const tel = String(r.tel||'').replace(/\D/g,''), wa = tel.length === 10 || tel.length === 11 ? '55'+tel : tel;
     // Sem pedir comprovante: decisão do Pai em 01/08, valor e descrição bastam.
     const msgPago = `Oi ${String(r.nome||'').split(' ')[0]}, fiz o PIX do seu reembolso (${reais(r.valor)}). Confere aí!`;
@@ -11073,6 +11223,7 @@ window._app = {
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
   mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
+  setGastoTab: k => { S.gastoTab = k; renderRoute(); }, baixaConta, formGasto, apagarGasto, formDivida, pagarDivida,
   filtroReemb: k => { S.reembTab = k; renderRoute(); }, aprovarReembolso, pagarReembolso, rejeitarReembolso, apagarReembolso,
   enviarCobranca, dispararCobrancas, abrirModeloCobranca, salvarModeloCobranca, abrirBotConfig, salvarBotConfig, abrirQR, MSG_DEFAULT,
   deletarPedido,
