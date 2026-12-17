@@ -6305,7 +6305,7 @@ async function painelVagasSite() {
       for(let m = toMin(a.hora); m < toMin(a.hora) + (a.dur||60); m += 15) oc.add(`${a.data} ${fromMin(m)}`);
     });
     const minB = Date.now() + antec*3600*1000;
-    const livre = (ds, m) => !oc.has(`${ds} ${fromMin(m)}`) && new Date(`${ds}T${fromMin(m)}:00-03:00`).getTime() >= minB;
+    const livre = (ds, m, j) => !oc.has(`${ds} ${fromMin(m)}`) && (j.livre || new Date(`${ds}T${fromMin(m)}:00-03:00`).getTime() >= minB);
 
     const dias = [];
     for(let d = new Date(hoje); d <= fim; d.setDate(d.getDate()+1)) {
@@ -6315,10 +6315,10 @@ async function painelVagasSite() {
       let slots = 0, sobra = 0;
       for(const j of janelas) {
         for(let m = toMin(j.inicio); m + dur <= toMin(j.fim); m += dur) {
-          let ok = true; for(let x = m; x < m + dur; x += 15) if(!livre(ds, x)) ok = false;
+          let ok = true; for(let x = m; x < m + dur; x += 15) if(!livre(ds, x, j)) ok = false;
           if(ok) slots++;
         }
-        for(let m = toMin(j.inicio); m < toMin(j.fim); m += 15) if(livre(ds, m)) sobra += 15;
+        for(let m = toMin(j.inicio); m < toMin(j.fim); m += 15) if(livre(ds, m, j)) sobra += 15;
       }
       if(slots || sobra) dias.push({ ds, slots, livreMin: sobra });
     }
@@ -9385,8 +9385,9 @@ function abrirHorarioExtra(dia) {
       <input class="fi hd-ini" type="time" step="900" value="${j.inicio}" style="flex:1"/>
       <span style="color:var(--text3)">às</span>
       <input class="fi hd-fim" type="time" step="900" value="${j.fim}" style="flex:1"/>
-      <button class="btn btn-sm" data-tira="${i}" title="Tirar esta janela">✕</button></div>`;
-  const ler = () => [...document.querySelectorAll('#hd-lista > div')].map(r => ({ inicio: r.querySelector('.hd-ini').value, fim: r.querySelector('.hd-fim').value }));
+      <button class="btn btn-sm" data-tira="${i}" title="Tirar esta janela">✕</button></div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--text2);margin:-2px 0 10px"><input type="checkbox" class="hd-livre" ${j.livre ? 'checked' : ''}/> Aceita em cima da hora (ignora a antecedência mínima)</label>`;
+  const ler = () => [...document.querySelectorAll('#hd-lista > div')].map(r => { const l = r.nextElementSibling?.querySelector('.hd-livre')?.checked; return { inicio: r.querySelector('.hd-ini').value, fim: r.querySelector('.hd-fim').value, ...(l ? { livre: true } : {}) }; });
   const pinta = () => {
     $('#hd-lista').innerHTML = js.length ? js.map(linha).join('') : '<div style="font-size:13px;color:var(--text3);margin-bottom:8px">Sem horário neste dia.</div>';
     document.querySelectorAll('[data-tira]').forEach(b => b.onclick = () => { js = ler(); js.splice(+b.dataset.tira, 1); pinta(); });
@@ -9429,7 +9430,7 @@ function abrirHorarioExtra(dia) {
     const extras = { ...(cfg.horarios_extras||{}) }; delete extras[ds];
     // limpa o passado pra o mapa não crescer pra sempre
     for(const k of Object.keys(dias)) if(k < h) delete dias[k];
-    try { await grava(dias, extras, lista.length ? `${_fmtDia(ds)}: ${lista.map(j => `${j.inicio} às ${j.fim}`).join(' · ')}` : `${_fmtDia(ds)} sem horário no site`); }
+    try { await grava(dias, extras, lista.length ? `${_fmtDia(ds)}: ${lista.map(j => `${j.inicio} às ${j.fim}${j.livre ? ' (em cima da hora)' : ''}`).join(' · ')}` : `${_fmtDia(ds)} sem horário no site`); }
     catch(e) { console.error(e); toast('Não consegui salvar: '+e.message,'err'); }
   };
 }
