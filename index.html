@@ -312,6 +312,7 @@ const POR_ROTA = {
   inteligencia: ['vendas_pedidos','adm_atendimentos','adm_consulentes','vendas_produtos','adm_servicos'],
   // Lojinha e giras (sales, eventos_caixa) só do período aberto: ligarEntradasPeriodo().
   entradas: ['vendas_pedidos','adm_solicitacoes','adm_atendimentos','evento_inscricoes','eventos','fin_mensalidade_pedidos','fin_doacoes','fin_eventos'],
+  sonhos: ['fin_sonhos'],   // lojinha do mês vem do adm_resumo (um doc)
   avisos: ['adm_avisos','adm_avisos_lidos','adm_grupos'],
   lembretes: ['adm_escalas','eventos','adm_kanban'],
   perguntas: ['adm_perguntas','adm_respostas'],
@@ -950,7 +951,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras'];
+  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1257,6 +1258,10 @@ function attachListeners() {
       S.finEventos = snap.docs.map(comTs);   // S.eventos é a agenda do site
       if (S.route === 'entradas') renderRoute();
     }));
+    ouvir('fin_sonhos', () => onSnapshot(collection(dbPvd,'fin_sonhos'), snap => {
+      S.sonhos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      if (S.route === 'sonhos') renderRoute();
+    }));
     // Badge da gira: só os caixas de anteontem pra cá (1 ou 2 docs), em toda tela.
     ouvir('eventos_caixa_rec', () => onSnapshot(query(collection(dbPvd,'eventos_caixa'), where('data','>=',_isoAtras(2))), snap => {
       S.caixasRec = snap.docs.map(d => { const x = d.data(); return { id:d.id, ...x, fechadoEm: paraData(x.fechadoEm) }; });
@@ -1302,7 +1307,7 @@ const GRUPOS = {
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
   filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],
+  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],
                 ['contas','Contas','gastos'],['giras','Giras','entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
@@ -1382,6 +1387,7 @@ function renderRoute() {
     case 'contas':        S.gastoTab = 'fixo'; return navigate('gastos');
     case 'gastos':        return renderGastos(c);
     case 'reembolsos':    return renderReembolsos(c);
+    case 'sonhos':        return renderSonhos(c);
     // #giras (link do push da gira de ontem, no Worker) cai em Entradas, parte Giras.
     case 'giras':         S.entTab = 'giras'; return navigate('entradas');
     case 'visao':         return renderVisaoDinheiro(c);
@@ -5519,7 +5525,7 @@ function ligarResumo(mes) {
   _resumoMes = mes;
   _resumoUnsub = onSnapshot(doc(dbPvd,'adm_resumo',mes), snap => {
     S.resumo[mes] = snap.exists() ? snap.data() : null;
-    if (S.route === 'visao') renderRoute();
+    if (['visao','sonhos'].includes(S.route)) renderRoute();
   });
 }
 /** Pede ao Worker pra recontar o mês. Chamar depois de gravar dinheiro. */
@@ -6100,6 +6106,133 @@ function pagarDivida(id) {
       toast(novoSaldo === 0 ? `Dívida com ${d.nome} quitada!` : `${reais(pagamento)} abatidos. Restam ${reais(novoSaldo)}`, 'ok');
     } catch (e) { toast('Erro: '+e.message,'err'); }
   };
+}
+
+// ── DINHEIRO · SONHOS (UNIFICACAO fase 3, painel 6) ───────────────────────
+// Copiado do financeiro (js/app.js, SONHOS). Tipo 1 guarda pra ter (meta,
+// aporte mensal, projeção da chegada); tipo 2 é custo fixo novo que pede mais
+// receita (quantos filhos a mais, quanto a mais na lojinha). Sonho não entra no
+// resumo do mês, então gravar aqui não chama recontarMes.
+S.sonhoTab = S.sonhoTab || 'economizar';
+function calcProjecaoTipo1(s) {
+  const meta = s.meta||0, atual = s.atual||0, am = s.aporteMensal||0;
+  if (meta <= 0 || atual >= meta) return null;
+  const rest = meta - atual;
+  if (am <= 0) return `Defina um aporte mensal para ver a projeção. Faltam <strong>${reais(rest)}</strong>.`;
+  const meses = Math.ceil(rest/am);
+  const chegada = new Date(new Date().getFullYear(), new Date().getMonth()+meses, 1);
+  const dtFmt = chegada.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  return meses <= 1
+    ? `Com <strong>${reais(am)}/mês</strong>, você alcança este sonho no próximo mês.`
+    : `Com <strong>${reais(am)}/mês</strong>, alcança em <strong>${meses} meses</strong>, por volta de <strong>${dtFmt}</strong>. Faltam <strong>${reais(rest)}</strong>.`;
+}
+// A lojinha do mês é a do adm_resumo (mesma soma, sem estornada): um doc em vez de sales.
+function calcProjecaoTipo2(s) {
+  const custo = s.custoMensal||0;
+  if (custo <= 0) return null;
+  const pagantes = (S.filhos||[]).filter(f => valorFilho(f) > 0);
+  const mensEsp = pagantes.reduce((t,f) => t + valorFilho(f), 0);
+  const ticketMedioFilho = pagantes.length ? mensEsp/pagantes.length : 200;
+  const filhosNecessarios = Math.ceil(custo/ticketMedioFilho);
+  const lojinhaMed = S.resumo[cicloAtual()]?.entradas?.lojinha || 0;
+  const lojinhaPct = lojinhaMed > 0 ? Math.round((custo/lojinhaMed)*100) : null;
+  return { custo, filhosNecessarios, ticketMedioFilho, lojinhaMed, lojinhaPct };
+}
+function renderSonhos(c) {
+  const tab = S.sonhoTab;
+  if (tab === 'crescer') ligarResumo(cicloAtual());
+  const cab = `<div class="page-head"><div><div class="page-title">Sonhos</div>
+      <div class="page-sub">${tab === 'crescer' ? 'Projetos que precisam de mais receita: consórcio, obra grande, custo fixo novo.' : 'O que a casa guarda pra ter: cadeiras, equipamentos, reformas pequenas.'}</div></div>
+    <div class="page-actions"><button class="btn btn-sm btn-primary" onclick="window._app.formSonho('${tab}')">Novo sonho</button></div></div>`;
+  const tabs = `<div class="tabs" style="margin-bottom:12px">${[['economizar','Economizar'],['crescer','Crescer receita']].map(([k,l]) =>
+    `<button class="${tab===k?'active':''}" onclick="window._app.setSonhoTab('${k}')">${l}</button>`).join('')}</div>`;
+  if (!S.sonhos) { c.innerHTML = cab + tabs + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>'; return; }
+  const mais = (s, itens) => `<details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${itens}
+      <button class="btn btn-sm" onclick="window._app.apagarSonho('${escapaJs(s.id)}')">Apagar</button></div></details>`;
+  const caixa = (n, l, sub) => `<div style="flex:1;min-width:130px;background:var(--glass2);border:1px solid var(--border);border-radius:8px;padding:12px;text-align:center">
+      <div style="font-size:22px;font-weight:600">${n}</div><div style="font-size:10px;color:var(--text3);margin-top:2px;text-transform:uppercase;letter-spacing:.06em">${l}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">${sub}</div></div>`;
+  let corpo;
+  if (tab === 'economizar') {
+    // Mesmo filtro do financeiro: sem tipo2 conta como economia (sonho antigo).
+    const lst = S.sonhos.filter(s => s.tipo === 'meta' || s.tipo === 'economizar' || !s.tipo2);
+    corpo = lst.map(s => {
+      const meta = s.meta||0, atual = s.atual||0, pct = meta > 0 ? Math.min(100, Math.round(atual/meta*100)) : 0, proj = calcProjecaoTipo1(s);
+      return `<div class="card" style="margin-bottom:12px">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
+          <div><div style="font-size:15.5px;font-weight:700">${escapaHtml(s.nome)}</div>${s.desc ? `<div style="font-size:12.5px;color:var(--text2);margin-top:3px">${escapaHtml(s.desc)}</div>` : ''}</div>
+          <div class="li-actions" style="align-items:center;gap:6px"><button class="btn btn-sm btn-primary" onclick="window._app.aportarSonho('${escapaJs(s.id)}')">Aportar</button>
+            ${mais(s, `<button class="btn btn-sm" onclick="window._app.aporteMensalSonho('${escapaJs(s.id)}')">Aporte mensal</button>`)}</div></div>
+        ${meta > 0 ? `<div style="margin-top:10px;font-size:13px">Guardado: <b>${reais(atual)}</b> de ${reais(meta)} · ${pct}%</div>
+          <div style="height:6px;background:var(--glass2);border-radius:3px;overflow:hidden;margin-top:6px"><div style="height:100%;width:${pct}%;background:var(--gold)"></div></div>`
+          : '<div style="font-size:12px;color:var(--text3);margin-top:8px">Sem valor alvo definido</div>'}
+        ${proj ? `<div style="font-size:13px;color:var(--text2);margin-top:10px">${proj}</div>` : ''}
+        <div style="font-size:12px;color:var(--text3);margin-top:6px">Aporte mensal planejado: ${reais(s.aporteMensal||0)}</div></div>`;
+    }).join('') || '<div class="card"><div class="empty"><div class="empty-t">Nenhum sonho de economia ainda</div></div></div>';
+  } else {
+    const lst = S.sonhos.filter(s => s.tipo2 === true);
+    corpo = lst.map(s => {
+      const p = calcProjecaoTipo2(s);
+      return `<div class="card" style="margin-bottom:12px">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
+          <div><div style="font-size:15.5px;font-weight:700">${escapaHtml(s.nome)}</div>${s.desc ? `<div style="font-size:12.5px;color:var(--text2);margin-top:3px">${escapaHtml(s.desc)}</div>` : ''}</div>
+          <div class="li-actions">${mais(s, '')}</div></div>
+        ${p ? `<div style="font-size:13px;margin-top:10px">Custo mensal adicional: <b style="color:var(--blue)">${reais(p.custo)}</b></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${caixa(p.filhosNecessarios, 'filhos a mais', `ticket médio ${reais(p.ticketMedioFilho)}`)}
+            ${p.lojinhaPct !== null ? caixa(`+${p.lojinhaPct}%`, 'na lojinha', `base: ${reais(p.lojinhaMed)}/mês`)
+              : '<div style="flex:1;min-width:130px;border:1px solid var(--border);border-radius:8px;padding:12px;text-align:center;font-size:11px;color:var(--text3)">Sem dados da lojinha ainda</div>'}</div>` : ''}</div>`;
+    }).join('') || '<div class="card"><div class="empty"><div class="empty-t">Nenhum sonho de crescimento ainda</div></div></div>';
+  }
+  c.innerHTML = cab + tabs + corpo;
+}
+// Campos e tipos iguais aos do financeiro (tipo:'meta'/'crescimento', tipo2).
+function formSonho(tab) {
+  const eco = tab === 'economizar';
+  openModal(`<div class="modal-h"><h3>${eco ? 'Novo sonho de economia' : 'Novo sonho de crescimento'}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="fi-group"><label>Nome</label><input class="fi" id="sf-nome" placeholder="${eco ? 'Ex: Novas cadeiras' : 'Ex: Consórcio terreno'}"/></div>
+      ${eco ? `<div class="fi-group"><label>Valor alvo (R$)</label><input class="fi" id="sf-meta" type="number" step="0.01" min="0"/></div>
+      <div class="fi-group"><label>Já guardado (R$)</label><input class="fi" id="sf-atual" type="number" step="0.01" min="0"/></div>
+      <div class="fi-group"><label>Aporte mensal planejado (R$)</label><input class="fi" id="sf-aporte" type="number" step="0.01" min="0"/></div>`
+      : `<div class="fi-group"><label>Custo mensal adicional (R$)</label><input class="fi" id="sf-custo" type="number" step="0.01" min="0"/></div>`}
+      <div class="fi-group"><label>Descrição</label><textarea class="fi" id="sf-desc" rows="3"></textarea></div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="sf-ok">Salvar</button></div>`);
+  $('#sf-ok').onclick = async () => {
+    const nome = $('#sf-nome').value.trim(), desc = $('#sf-desc').value.trim(), n = id => parseFloat($(id).value) || 0;
+    if (!nome) { toast('Informe o nome','err'); return; }
+    const dados = eco ? { nome, meta: n('#sf-meta'), atual: n('#sf-atual'), aporteMensal: n('#sf-aporte'), desc, tipo:'meta', tipo2:false }
+      : { nome, custoMensal: n('#sf-custo'), desc, tipo:'crescimento', tipo2:true };
+    try { await addDoc(collection(dbPvd,'fin_sonhos'), dados); closeModal(); toast('Sonho salvo','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+// Um campo de valor num modal: serve pro aporte e pro aporte mensal.
+function _valorSonho(id, titulo, rotulo, gravar) {
+  const s = (S.sonhos||[]).find(x => x.id === id); if (!s) return;
+  openModal(`<div class="modal-h"><h3>${titulo}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c"><div style="font-size:13px;margin-bottom:10px"><b>${escapaHtml(s.nome)}</b></div>
+      <div class="fi-group"><label>${rotulo}</label><input class="fi" id="sv-valor" type="number" step="0.01" min="0"/></div></div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="sv-ok">Salvar</button></div>`);
+  $('#sv-ok').onclick = async () => {
+    const v = parseFloat($('#sv-valor').value);
+    if (isNaN(v) || v < 0) { toast('Informe um valor','err'); return; }
+    try { await gravar(s, v); closeModal(); } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+const aportarSonho = id => _valorSonho(id, 'Aportar', 'Valor (R$)', async (s, v) => {
+  if (v <= 0) throw new Error('valor zero');
+  await updateDoc(doc(dbPvd,'fin_sonhos',s.id), { atual: (s.atual||0) + v }); toast(reais(v)+' aportado','ok');
+});
+const aporteMensalSonho = id => _valorSonho(id, 'Aporte mensal', 'Aporte mensal planejado (R$)', async (s, v) => {
+  await updateDoc(doc(dbPvd,'fin_sonhos',s.id), { aporteMensal: v }); toast('Aporte atualizado','ok');
+});
+function apagarSonho(id) {
+  const s = (S.sonhos||[]).find(x => x.id === id); if (!s) return;
+  confirmar(`Remover <b>${escapaHtml(s.nome)}</b>?`, async () => {
+    try { await deleteDoc(doc(dbPvd,'fin_sonhos',id)); toast('Removido','ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
 }
 
 // ── DINHEIRO · REEMBOLSOS (UNIFICACAO fase 3, painel 3) ────────────────────
@@ -11372,6 +11505,7 @@ window._app = {
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
   setEntTab: k => { S.entTab = k; renderRoute(); }, formEntrada, apagarEntrada,
+  setSonhoTab: k => { S.sonhoTab = k; renderRoute(); }, formSonho, aportarSonho, aporteMensalSonho, apagarSonho,
   mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
   setGastoTab: k => { S.gastoTab = k; renderRoute(); }, baixaConta, formGasto, apagarGasto, formDivida, pagarDivida,
   filtroReemb: k => { S.reembTab = k; renderRoute(); }, aprovarReembolso, pagarReembolso, rejeitarReembolso, apagarReembolso,
