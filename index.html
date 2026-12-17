@@ -9401,6 +9401,13 @@ function abrirHorarioExtra(dia) {
     <div class="fi-group"><label>Dia</label><input class="fi" type="date" id="hd-dia" min="${h}" value="${ds}"/></div>
     <div id="hd-lista"></div>
     <button class="btn btn-sm" id="hd-mais" style="margin-bottom:14px">+ Janela</button>
+    <details style="margin-bottom:14px"><summary style="cursor:pointer;font-size:13px;color:var(--text2)">🔗 Link de um horário deste dia</summary>
+      <div style="font-size:12px;color:var(--text3);margin:8px 0">A pessoa abre já com serviço, dia e hora escolhidos e só preenche os dados e paga. Salve os horários antes.</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select class="fi" id="hd-ls" style="flex:2;min-width:160px">${(S.servicos||[]).filter(s => s.ativo !== false && s.slug).map(s => `<option value="${s.slug}">${s.nome}</option>`).join('')}</select>
+        <input class="fi" type="time" step="900" id="hd-lh" style="flex:1"/>
+        <button class="btn btn-sm" id="hd-lc">📋 Copiar</button>
+      </div></details>
     <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap">
       <button class="btn" id="hd-padrao" title="Esquece a edição e volta ao horário da semana">Voltar ao padrão</button>
       <div style="display:flex;gap:10px;margin-left:auto">
@@ -9410,6 +9417,13 @@ function abrirHorarioExtra(dia) {
     </div></div>`);
   carrega();
   $('#hd-dia').onchange = () => { ds = $('#hd-dia').value || h; carrega(); };
+  $('#hd-lh').value = (js.find(j => j.livre) || js[0] || {}).inicio || '';
+  $('#hd-lc').onclick = () => {
+    const sl = $('#hd-ls').value, hr = $('#hd-lh').value;
+    if(!sl || !hr) return toast('Escolhe serviço e hora','err');
+    const url = `https://terreirodocandieiro.com.br/agendar.html?s=${encodeURIComponent(sl)}&d=${ds}&h=${hr}`;
+    navigator.clipboard.writeText(url).then(() => toast(`Link de ${_fmtDia(ds)} às ${hr} copiado`, 'ok'));
+  };
   $('#hd-mais').onclick = () => { js = ler(); const u = js[js.length-1]; js.push(u ? { inicio: u.fim, fim: u.fim < '22:00' ? `${String(+u.fim.slice(0,2)+1).padStart(2,'0')}${u.fim.slice(2)}` : '23:00' } : { inicio: '18:00', fim: '19:30' }); pinta(); };
   const grava = async (dias, extras, msg) => {
     await updateDoc(doc(dbPvd,'adm_config','agendamento'), { horarios_dia: dias, horarios_extras: extras, atualizadoEm: serverTimestamp() });

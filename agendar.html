@@ -338,9 +338,25 @@ window.closeModal = closeModal;
     const hoje = new Date(); hoje.setHours(0,0,0,0);
     APP.viewStart = hoje.toLocaleDateString('en-CA');
 
+    // Link de horário (?s=<slug>&d=AAAA-MM-DD&h=HH:MM[&m=online|presencial]), copiado no admin:
+    // chega com serviço, dia e hora escolhidos e abre direto nos dados/pagamento.
+    // Se o horário já foi ocupado, cai no calendário daquele dia com um aviso.
+    const dLink = urlParams.get('d'), hLink = urlParams.get('h'), mLink = urlParams.get('m');
+    let direto4 = false;
+    if(APP.servico && /^\d{4}-\d{2}-\d{2}$/.test(dLink || '')) {
+      if(mLink === 'online' && APP.servico.online) APP.modalidade = 'online';
+      if(mLink === 'presencial' && APP.servico.presencial !== false) APP.modalidade = 'presencial';
+      if(APP.modalidade && APP.passo === 2) APP.passo = 3;
+      const livre = gerarSlots(dLink, APP.servico.duracao_min || 60).some(x => x.hora === hLink && !x.busy);
+      APP.dataSel = dLink;
+      if(livre) { APP.horaSel = hLink; direto4 = APP.passo === 3; }
+      else APP.linkOcupado = true;
+    }
+
     $('#loading').style.display = 'none';
     $('#content').style.display = '';
     renderPasso();
+    if(direto4) { APP.passo = 4; renderPasso(); }
   } catch(e) {
     console.error(e);
     $('#loading').innerHTML = `<div style="color:var(--red)">Erro ao carregar. Recarregue a página.</div>`;
@@ -590,6 +606,10 @@ function renderPasso3() {
     }
   }
   renderDayStrip();
+  if(APP.linkOcupado) {
+    APP.linkOcupado = false;
+    $('#slots-section')?.insertAdjacentHTML('beforebegin', '<div class="slots-empty" style="margin-bottom:12px;color:var(--gold)">O horário do link já foi ocupado. Escolhe outro aqui embaixo.</div>');
+  }
   $('#cal-prev').onclick = () => navSemana(-1);
   $('#cal-next').onclick = () => navSemana(1);
   $('#btn-agendar').onclick = () => {
