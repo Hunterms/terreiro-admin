@@ -206,6 +206,7 @@ export default {
       if (rota === '/lote') return await rotaLote(body, request, env);
       if (rota === '/filhos') return await rotaFilhos(env);
       if (rota === '/entrar') return await rotaEntrar(body, env);
+      if (rota === '/desconto-filho') return await rotaDescontoFilho(body, env);
       if (rota === '/agenda') return await rotaAgenda(env);
       // Só números do dia (leituras/gravações): o admin mostra a barra de cota.
       if (rota === '/uso') return json(await usoFirestoreHoje(env));
@@ -556,6 +557,16 @@ async function rotaCheckout(body, env, origem) {
 
   const { centavos, fonte, erro } = await valorEsperado(tipo, pedido, env, token);
   if (erro) return json({ error: erro }, 422);
+
+  // Preço de filho só sai pra filho identificado e dentro do limite do ano.
+  if (tipo === 'sol' && fonte?.desconto_filho) {
+    const filhoId = await lerSessao(env, pedido.filho_sessao);
+    if (!filhoId || filhoId !== String(pedido.filho_id || '')) {
+      return json({ error: 'o valor de filho precisa de identificação do filho' }, 403);
+    }
+    const r = await conferirDescontoFilho(token, fonte, filhoId, String(pedido.data || hojeSP()).slice(0, 4), doc_id);
+    if (!r.ok) return json({ error: 'o desconto de filho deste ano já foi usado', ...r }, 422);
+  }
 
   const order_nsu = `${tipo}_${doc_id}`;
   const descricao = (fonte.nome || fonte.titulo || pedido.produto_nome || 'Terreiro do Candieiro').slice(0, 120);
@@ -2347,6 +2358,54 @@ async function rotaEntrar(body, env) {
     } : null,
     sessao: await assinarSessao(env, id),
   });
+}
+
+// ── DESCONTO DE FILHO, UMA VEZ POR ANO ─────────────────────────────────────
+//
+// Regra do Pai (17/12/2026, vale a partir de 2027): serviço com preço de filho
+// (Búzios Filho, Baralho Filho, Bori Filho) se usa uma vez por ano do
+// calendário, por GRUPO. Búzios e baralho dividem o grupo 'oraculo'; bori é
+// 'bori'. O grupo mora no serviço (`desconto_filho`), e o serviço de preço
+// cheio que substitui, em `servico_cheio_id`.
+//
+// Conta como usado: pedido do mesmo filho, mesmo grupo, mesmo ano, que pagou
+// pelo checkout ou que o Pai aprovou. Pedido abandonado sem pagar não gasta.
+// Quem é o filho prova a sessão do /entrar (nome + 4 dígitos ou PIN).
+export async function descontoJaUsado(token, filhoId, grupo, ano, ignorarId) {
+  const servicos = await fsQuery(PROJETO_PVD, 'adm_servicos', token, { campo: 'desconto_filho', valor: grupo }, 50);
+  const ids = new Set(servicos.map((s) => s.id));
+  const pedidos = await fsQuery(PROJETO_PVD, 'adm_solicitacoes', token, { campo: 'filho_id', valor: String(filhoId) }, 300);
+  return pedidos.find((p) => p.id !== ignorarId && ids.has(p.servico_id)
+    && String(p.data || '').startsWith(String(ano))
+    && p.status !== 'rejeitada'
+    && (p.pago_automatico || p.status === 'aprovada')) || null;
+}
+
+async function conferirDescontoFilho(token, servico, filhoId, ano, ignorarId) {
+  const grupo = servico?.desconto_filho;
+  if (!grupo) return { ok: true };
+  const usado = await descontoJaUsado(token, filhoId, grupo, ano, ignorarId);
+  if (!usado) return { ok: true };
+  const cheio = servico.servico_cheio_id
+    ? await fsGet(PROJETO_PVD, 'adm_servicos', servico.servico_cheio_id, { token }).catch(() => null) : null;
+  return {
+    ok: false, limite: true, grupo,
+    usado: { data: usado.data || null, servico_nome: usado.servico_nome || null },
+    cheio: cheio ? { id: servico.servico_cheio_id, nome: cheio.nome || '', slug: cheio.slug || null, valor: cheio.valor ?? null } : null,
+  };
+}
+
+// Entra: { sessao, servico_id, data }. O agendar pergunta antes de criar o pedido.
+async function rotaDescontoFilho(body, env) {
+  const filhoId = await lerSessao(env, body?.sessao);
+  if (!filhoId) return json({ error: 'sessão inválida, confere de novo' }, 403);
+  const sid = String(body?.servico_id || '');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(sid)) return json({ error: 'servico_id inválido' }, 400);
+  const token = await tokenGoogle(env);
+  const servico = await fsGet(PROJETO_PVD, 'adm_servicos', sid, { token });
+  if (!servico) return json({ error: 'serviço não encontrado' }, 404);
+  const ano = /^\d{4}-/.test(String(body?.data || '')) ? String(body.data).slice(0, 4) : hojeSP().slice(0, 4);
+  return json(await conferirDescontoFilho(token, servico, filhoId, ano, null));
 }
 
 // ── CRIAR E ZERAR O PIN ────────────────────────────────────────────────────

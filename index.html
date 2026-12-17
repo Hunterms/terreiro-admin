@@ -7220,13 +7220,14 @@ async function publicarAgendaPublica() {
   if (S.role !== 'admin' || !S.cfgAgendamento) return;
   try {
     const c = S.cfgAgendamento;
-    const campos = ['horarios_semana','horarios_dia','horarios_extras','pausas','antecedencia_min_horas','whatsapp','ativa','texto_intro','pix','pix_titular','dias_atendimento','hora_inicio','hora_fim'];
+    const campos = ['horarios_semana','horarios_dia','horarios_extras','pausas','antecedencia_min_horas','whatsapp','ativa','texto_intro','pix','pix_titular','dias_atendimento','hora_inicio','hora_fim','checkout_ativo','checkout_worker_url'];
     const cfg = Object.fromEntries(campos.filter(k => c[k] !== undefined).map(k => [k, c[k]]));
     const todos = S.servicos?.length ? S.servicos
       : (await getDocs(collection(dbPvd,'adm_servicos'))).docs.map(d => ({ id:d.id, ...d.data() }));
     const servicos = todos.filter(x => x.ativo !== false).map(x => ({ id:x.id, nome:x.nome, valor:x.valor ?? null,
       duracao_min:x.duracao_min||60, presencial:x.presencial, online:x.online, descricao:x.descricao||null,
-      ordem:x.ordem ?? 999, slug:x.slug||null, publico:x.publico, infinity_link:x.infinity_link||null }));
+      ordem:x.ordem ?? 999, slug:x.slug||null, publico:x.publico, infinity_link:x.infinity_link||null,
+      desconto_filho:x.desconto_filho||null, servico_cheio_id:x.servico_cheio_id||null }));
     const ocupados = (await getDocs(query(collection(dbPvd,'pub_slots_ocupados'), where('data','>=',_iso(new Date())))))
       .docs.map(d => { const a = d.data(); return { data:a.data, hora:a.hora, dur:a.dur||60 }; });
     // JSON ida e volta tira os undefined, que o Firestore recusa.
@@ -8021,6 +8022,18 @@ function openServicoForm(id=null) {
         <div style="font-size:11.5px;color:var(--text3);margin-top:4px">Só entra em cena se o <strong>checkout automático estiver desligado</strong> (Config do agendamento). Com ele ligado, o link é gerado na hora com o valor certo e este campo é ignorado.</div>
       </div>
       <div class="row-2">
+        <div class="fi-group"><label>Valor de filho</label>
+          <select class="fi" id="sv-dfilho">
+            <option value="" ${!s?.desconto_filho?'selected':''}>Não é valor de filho</option>
+            <option value="oraculo" ${s?.desconto_filho==='oraculo'?'selected':''}>Oráculo (búzios ou baralho): 1 por ano</option>
+            <option value="bori" ${s?.desconto_filho==='bori'?'selected':''}>Bori: 1 por ano</option>
+          </select>
+          <div style="font-size:11.5px;color:var(--text3);margin-top:4px">Pede nome do filho + 4 números. Búzios e baralho dividem a mesma vez do ano.</div></div>
+        <div class="fi-group"><label>Passou do limite, vira</label>
+          <select class="fi" id="sv-cheio"><option value="">—</option>${S.servicos.filter(x => x.id !== id && !x.desconto_filho).map(x => `<option value="${x.id}" ${s?.servico_cheio_id===x.id?'selected':''}>${x.nome}</option>`).join('')}</select>
+          <div style="font-size:11.5px;color:var(--text3);margin-top:4px">O site oferece este serviço, mesmo dia e hora.</div></div>
+      </div>
+      <div class="row-2">
         <div class="fi-group"><label>Ordem na lista</label><input type="number" class="fi" id="sv-ord" value="${s?.ordem||(S.servicos.length+1)}"/></div>
         <div class="fi-group" style="justify-content:flex-end"><label class="checkbox-row" style="margin-top:24px"><input type="checkbox" id="sv-ativo" ${s?.ativo!==false?'checked':''}/> Ativo</label></div>
       </div>
@@ -8063,6 +8076,8 @@ function openServicoForm(id=null) {
       ativo: $('#sv-ativo').checked,
       ordem: parseInt($('#sv-ord').value) || 999,
       infinity_link: $('#sv-infinity').value.trim() || null,
+      desconto_filho: $('#sv-dfilho').value || null,
+      servico_cheio_id: $('#sv-dfilho').value ? ($('#sv-cheio').value || null) : null,
       atualizadoEm: serverTimestamp()
     };
     try {

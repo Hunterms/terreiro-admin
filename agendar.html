@@ -184,6 +184,7 @@ import {
   getFirestore, collection, doc, getDoc, getDocs, addDoc, setDoc, query, where, orderBy, serverTimestamp, Timestamp
 } from "https://cdn.jsdelivr.net/npm/firebase@10.12.0/firestore/+esm";
 import { criarCheckout, caixaCheckout, caixaCheckoutCarregando, armarCheckout } from "./checkout.js";
+import { carregarFilhos, ativos, entrar, explicar } from "./filhos.js";
 
 const cfg = {
   apiKey: "AIzaSyCVGBtxNCj4iE3OsBY4KD_eYlYXL3SGgs4",
@@ -754,8 +755,18 @@ function abrirModalDados() {
       <div class="resumo-row"><span>${APP.servico.nome}</span><strong>${APP.servico.valor!=null?'R$ '+APP.servico.valor.toFixed(0):''}</strong></div>
       <div class="resumo-row"><span>${APP.modalidade==='online'?'Online':'Presencial'}</span><span>${APP.servico.duracao_min||60} min</span></div>
     </div>
-    <div class="fi-group"><label>Seu nome <span class="req">*</span></label><input class="fi" id="b-nome" autocomplete="name" required/></div>
-    <div class="fi-group"><label>Telefone (WhatsApp) <span class="req">*</span></label><input class="fi" id="b-tel" type="tel" placeholder="(11) 99999-9999" autocomplete="tel" required/></div>
+    ${APP.servico.desconto_filho ? `
+    <div id="fx-box" style="padding:12px;border:1px solid var(--border2);border-radius:10px;margin-bottom:14px">
+      <div style="font-size:12.5px;color:var(--text2);margin-bottom:10px;line-height:1.5">Valor de filho da casa. Escolha seu nome e confirme com os 4 últimos números do seu telefone, ou com o seu PIN da área do filho.</div>
+      <div class="fi-group"><label>Qual filho <span class="req">*</span></label><select class="fi" id="fx-filho"><option value="">Carregando...</option></select></div>
+      <div style="display:flex;gap:8px;align-items:flex-end">
+        <div class="fi-group" style="flex:1;margin-bottom:0"><label>4 números <span class="req">*</span></label><input class="fi" id="fx-dig" inputmode="numeric" maxlength="4" autocomplete="off"/></div>
+        <button type="button" class="btn" id="fx-ok">Conferir</button>
+      </div>
+      <div id="fx-msg" style="font-size:13px;margin-top:10px;line-height:1.5"></div>
+    </div>` : ''}
+    <div class="fi-group" ${APP.servico.desconto_filho ? 'style="display:none"' : ''}><label>Seu nome <span class="req">*</span></label><input class="fi" id="b-nome" autocomplete="name" required/></div>
+    <div class="fi-group" ${APP.servico.desconto_filho ? 'style="display:none"' : ''}><label>Telefone (WhatsApp) <span class="req">*</span></label><input class="fi" id="b-tel" type="tel" placeholder="(11) 99999-9999" autocomplete="tel" required/></div>
     <div class="fi-group"><label>Email <span class="req">*</span></label><input class="fi" id="b-email" type="email" placeholder="seu@email.com" autocomplete="email" required/></div>
     <div class="fi-group"><label>Observação (opcional)</label><textarea class="fi" id="b-obs" placeholder="Algo que queira contar?"></textarea></div>
     <details style="margin-bottom:12px;font-size:12.5px;color:var(--text2);line-height:1.55">
@@ -784,7 +795,10 @@ function abrirModalDados() {
   // (Pagamento agora aparece SÓ na tela de sucesso, após salvar o agendamento.
   //  Assim a pessoa não corre o risco de pagar sem o lead estar registrado.)
 
+  if(APP.servico.desconto_filho) armarFilho();
+
   $('#b-submit').onclick = async () => {
+    if(APP.servico.desconto_filho && !APP.filhoOk) { const e = $('#b-err'); e.textContent = 'Confere seu nome e os 4 números primeiro'; e.style.display = 'block'; return; }
     const nome = $('#b-nome').value.trim();
     const tel = $('#b-tel').value.replace(/\D/g,'');
     const email = $('#b-email').value.trim();
@@ -823,6 +837,8 @@ function abrirModalDados() {
         // de onde a pessoa veio (visita.js): é o que liga post a consulta paga
         fonte: window.origemVisita?.fonte || null,
         campanha: window.origemVisita?.campanha || null,
+        // Valor de filho: o Worker só gera o checkout com sessão válida e dentro do limite do ano.
+        ...(APP.filhoOk ? { filho_id: APP.filhoOk.id, filho_sessao: APP.filhoOk.sessao } : {}),
         criadoEm: serverTimestamp()
       });
       // Espelha no pub_slots_ocupados (sem PII) pra outros agendamentos verem ocupado
@@ -845,6 +861,42 @@ function abrirModalDados() {
       btn.disabled = false;
       btn.textContent = 'Confirmar agendamento e pagar →';
     }
+  };
+}
+
+// Serviço com valor de filho: identifica (mesmo /entrar da área do filho) e
+// pergunta ao Worker se o desconto do ano ainda está livre. Passou do limite,
+// oferece o mesmo dia e hora no serviço de valor normal.
+async function armarFilho() {
+  APP.filhoOk = null;
+  const msg = (html, cor) => { const m = $('#fx-msg'); if(m) { m.innerHTML = html; m.style.color = cor || 'var(--text2)'; } };
+  try {
+    const lista = ativos(await carregarFilhos(APP.cfg)).sort((a,b) => (a.nome||'').localeCompare(b.nome||'', 'pt-BR'));
+    $('#fx-filho').innerHTML = '<option value="">Escolha seu nome</option>' + lista.map(f => `<option value="${f.id}">${(f.nome||'').replace(/</g,'&lt;')}</option>`).join('');
+  } catch(e) { msg(explicar(e.message), 'var(--red)'); return; }
+  $('#fx-ok').onclick = async () => {
+    const id = $('#fx-filho').value, dig = $('#fx-dig').value.replace(/\D/g,'');
+    if(!id || dig.length !== 4) return msg('Escolha seu nome e digite os 4 números.', 'var(--red)');
+    $('#fx-ok').disabled = true; msg('Conferindo...');
+    try {
+      const r = await entrar(APP.cfg, id, dig);
+      if(!r.ok) return msg(explicar(r.erro), 'var(--red)');
+      const resp = await fetch(APP.cfg.checkout_worker_url.replace(/\/+$/,'') + '/desconto-filho', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sessao: r.sessao, servico_id: APP.servico.id, data: APP.dataSel }) });
+      const d = await resp.json().catch(() => ({}));
+      if(!resp.ok) return msg(d.error || 'Não consegui conferir agora. Tenta de novo.', 'var(--red)');
+      if(!d.ok) {
+        const quando = d.usado?.data ? ` em ${fmtCurto(d.usado.data)}` : '';
+        const link = d.cheio?.slug ? `agendar.html?s=${encodeURIComponent(d.cheio.slug)}&d=${APP.dataSel}&h=${APP.horaSel}${APP.modalidade ? '&m='+APP.modalidade : ''}` : null;
+        return msg(`O valor de filho ${d.grupo === 'bori' ? 'do bori' : 'de oráculo (búzios ou baralho)'} é uma vez por ano, e você já usou${quando}${d.usado?.servico_nome ? ' ('+d.usado.servico_nome+')' : ''}.`
+          + (link ? `<br><a class="btn btn-primary" style="margin-top:10px;display:inline-block" href="${link}">Seguir com ${d.cheio.nome}${d.cheio.valor != null ? ' · R$ '+Number(d.cheio.valor).toFixed(0) : ''} →</a>` : '<br>Pra seguir, fala com a gente no WhatsApp.'), 'var(--gold)');
+      }
+      APP.filhoOk = { id, sessao: r.sessao };
+      $('#b-nome').value = r.nome || '';
+      $('#b-tel').value = r.tel || '';
+      if(!r.tel) $('#b-tel').closest('.fi-group').style.display = ''; // cadastro sem telefone: pede aqui
+      $('#fx-filho').disabled = true; $('#fx-dig').disabled = true; $('#fx-ok').style.display = 'none';
+      msg(`✓ ${(r.nome||'').replace(/</g,'&lt;')}, valor de filho liberado.`, 'var(--green, #2ecc71)');
+    } finally { if($('#fx-ok')) $('#fx-ok').disabled = false; }
   };
 }
 
