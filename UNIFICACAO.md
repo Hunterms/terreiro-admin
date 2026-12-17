@@ -81,3 +81,10 @@ Ordem: Visão geral → Mensalidades + Cobranças (aba em Filhos) → Reembolsos
 Cada painel: copiar a função do `app.js`, ligar as coleções via `ROTAS`, conferir regra do Firestore, testar a ação que grava, comparar número com o financeiro no mesmo mês. Fim: financeiro redireciona pro admin.
 
 ### Fase 4 · Agenda e agendar no formato do Cruzo
+
+## Andamento (17/12/2026)
+- Fase 2: `resumirMes` no Worker + `/resumo` + passo de hora em hora; aba Visão geral. Teste: `node worker/test-resumo-mes.mjs`. Horários abertos ficaram fora do resumo: a Agenda precisa da lista, não só do número.
+- Fase 3: os 9 painéis no admin (Mensalidades+Cobranças, Reembolsos, Gastos com Contas dentro, Entradas com doações/festas/giras, Sonhos, Cursos, Relatório, Dados). Nenhuma ação que grava foi testada em produção.
+- Fase 4: agendar.html no formato do Cruzo (mês, barra, tocar de novo cancela); Agenda do admin em linhas com borda de estado.
+- Falta publicar: Worker (`worker/publicar.sh`), admin (push), agendar (`./sync-publicas.sh`), e depois o financeiro redirecionar pro admin.
+- Achados pra decidir: os 15 alunos de curso estão com valor 0 e as turmas custam R$ 150; o bot de cobrança precisa ser configurado de novo no admin (localStorage é por domínio).
