@@ -3317,7 +3317,7 @@ function renderCalendario(c) {
       </div>
       <div class="page-actions">
         <button class="btn btn-sm" onclick="window._app.calNav(-1)">◀</button>
-        <span style="font-weight:600;min-width:140px;text-align:center;text-transform:capitalize">${new Date(calMes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</span>
+        <span style="font-weight:600;min-width:140px;text-align:center">${new Date(calMes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase())}</span>
         <button class="btn btn-sm" onclick="window._app.calNav(1)">▶</button>
         <button class="btn btn-primary" onclick="window._app.openEventoForm()">+ Novo evento</button>
       </div>
