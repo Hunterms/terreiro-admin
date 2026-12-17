@@ -285,6 +285,7 @@ const POR_ROTA = {
   dashboard: _HOJE,
   filhos: ['adm_grupos','adm_despensa','adm_push_tokens'],
   funcoes: [], grupos: ['adm_grupos'],
+  mensalidades: [],   // fin_filhos vem sozinho; o mês liga em ligarMens()
   kanban: ['eventos','adm_kanban'],
   'controle-disp': ['adm_disponibilidade'],
   calendario: ['eventos','vendas_produtos'],
@@ -939,7 +940,7 @@ async function togglePush() {
 
 // Rota vinda do #hash, se for uma que existe. Nome desconhecido devolve null
 // pra cair no default em vez de mostrar "página não encontrada".
-const ROTAS_VALIDAS = ['dashboard','filhos','funcoes','kanban','controle-disp','calendario',
+const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','controle-disp','calendario',
   'escalas','despensa','contas','visao','agenda','solicitacoes','caixa','consulentes','servicos','config-agendamento',
   'produtos','pedidos','inteligencia','visitas','avisos','lembretes','perguntas',
   'meu-dashboard','minhas-escalas','disponibilidade','avisos-filho',
@@ -1265,7 +1266,7 @@ const GRUPOS = {
   vendas:      [['caixa','Pedidos'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes'],
                 ['solicitacoes','Consultas','caixa'],['pedidos','Loja','caixa']],
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
-  filhos:      [['filhos','Filhos'],['funcoes','Funções']],
+  filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
   dinheiro:    [['visao','Visão geral'],['contas','Contas'],['entradas','Entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
@@ -1344,6 +1345,7 @@ function renderRoute() {
     case 'despensa':      return renderDespensa(c);
     case 'contas':        return renderContas(c);
     case 'visao':         return renderVisaoDinheiro(c);
+    case 'mensalidades':  return renderMensalidades(c);
     case 'agenda':        return renderAgenda(c);
     case 'solicitacoes':  return renderSolicitacoes(c);
     case 'caixa':         return renderCaixa(c);
@@ -5530,6 +5532,338 @@ function renderVisaoDinheiro(c) {
       <div class="card"><div class="card-h"><div class="card-title">Pra onde saiu</div></div>${sai.length ? barras(sai,'var(--red)') : '<div class="empty-s">Nada saiu neste mês.</div>'}</div>
     </div>
     ${r.dividas ? `<div class="card" style="margin-top:14px;display:flex;justify-content:space-between"><span>Dívidas em aberto</span><b style="color:var(--red)">${reais(r.dividas)}</b></div>` : ''}`;
+}
+
+// ── FILHOS · MENSALIDADES + COBRANÇAS (UNIFICACAO fase 3, painel 2) ─────────
+// Copiado do financeiro (js/app.js): mesma conta, mesmos campos, mesmas
+// coleções. Lê só o mês aberto: fin_pagamentos/{mes} (1 doc) e os pedidos do
+// ciclo por query, nunca a coleção inteira (cota de 50 mil leituras/dia).
+// Mês de cobrança é a regra do financeiro: do dia 16 em diante já se lança o
+// mês seguinte. Por isso não usa S.mesDinheiro, que segue o calendário.
+const MENS_INICIO = '2026-04';
+function mesDeCobranca() {
+  const [a,m,d] = hojeISO().split('-').map(Number);
+  const x = new Date(a, m-1 + (d >= 16 ? 1 : 0), 1);
+  return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}`;
+}
+S.mesMens = S.mesMens || mesDeCobranca();
+S.mensFiltro = S.mensFiltro || 'todos';
+S.mensPedidos = S.mensPedidos || {};
+function mudarMesMens(delta) {
+  const [a,m] = S.mesMens.split('-').map(Number);
+  const d = new Date(a, m-1+delta, 1);
+  const mes = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+  if (mes < MENS_INICIO || mes > mesDeCobranca()) return;
+  S.mesMens = mes;
+  renderRoute();
+}
+// Realtime de propósito: o pagamento entra pelo webhook enquanto alguém olha a
+// tela, e a linha fica verde sem recarregar.
+let _mensMes = null, _mensUnsubs = [];
+function ligarMens(mes) {
+  if (_mensMes === mes) return;
+  _mensUnsubs.forEach(u => u());
+  _mensMes = mes; S.pagMens = undefined; S.mensPedidos = {};
+  const redesenha = () => { if (S.route === 'mensalidades') renderRoute(); };
+  _mensUnsubs = [
+    onSnapshot(doc(dbPvd,'fin_pagamentos',mes), snap => { S.pagMens = snap.exists() ? snap.data() : {}; redesenha(); }),
+    onSnapshot(query(collection(dbPvd,'fin_mensalidade_pedidos'), where('ciclo','==',mes)), snap => {
+      S.mensPedidos = {};
+      snap.docs.forEach(d => { const x = d.data(); if (x.filho_id) S.mensPedidos[x.filho_id] = { id:d.id, ...x }; });
+      redesenha();
+    }),
+  ];
+}
+
+// A conta vem do Worker (`/lembretes {dry:true}`), que é quem cobra. A local
+// só entra se ele não respondeu, e a tela avisa que é estimativa.
+let _mensDoWorker = { ciclo:null, porFilho:null, erro:null };
+async function carregarMensalidadeDoWorker(ciclo) {
+  if (_mensDoWorker.ciclo === ciclo && _mensDoWorker.porFilho) return _mensDoWorker;
+  _mensDoWorker = { ciclo, porFilho:null, erro:null };
+  try {
+    const d = await _workerFetch('/lembretes', { dry:true, ciclo });
+    _mensDoWorker.porFilho = Object.fromEntries((d.lista || []).map(x => [x.filho_id, x]));
+  } catch (e) {
+    console.error('mensalidade do Worker', e);
+    _mensDoWorker.erro = e.message || String(e);
+  }
+  return _mensDoWorker;
+}
+// Sem valor definido, não se cobra (MENSALIDADE.md §2). Nada de `|| 200`.
+const valorFilho = f => Number(f?.valor) || 0;
+function vencimentoDoCiclo(prazo, ciclo) {
+  const [ano, mes] = ciclo.split('-').map(Number);
+  const ultimo = new Date(ano, mes, 0).getDate();
+  const dia = !prazo || prazo === '10' ? 10 : prazo === '15' ? 15 : prazo === '20' ? 20
+            : prazo === 'ultimo' ? ultimo : null; // 'combinado' não tem data
+  return dia === null ? null : `${ciclo}-${String(dia).padStart(2,'0')}`;
+}
+// Isento de cadastro (valor 0) vale sempre; isenção do mês vem de pedido aprovado.
+function rotuloIsento(f, ped) {
+  if (ped?.isencao_status === 'aprovada' && valorFilho(f) > 0) return 'Isento este mês';
+  return valorFilho(f) === 0 ? 'Isento' : reais(valorFilho(f));
+}
+// Espelha mensalidadeReais() do Worker: isento e isenção aprovada dão 0.
+const ehCobravel = (f, ped) => valorFilho(f) > 0 && ped?.isencao_status !== 'aprovada';
+// Pago = booleano em fin_pagamentos OU pedido confirmado pelo Worker.
+const ehPago = f => !!(S.pagMens || {})[f.id] || S.mensPedidos?.[f.id]?.pago_automatico === true;
+const deveNoMes = f => ehCobravel(f, S.mensPedidos?.[f.id]) && !ehPago(f);
+
+async function togglePagMens(filhoId) {
+  const mes = S.mesMens, pag = S.pagMens || {};
+  try { await setDoc(doc(dbPvd,'fin_pagamentos',mes), { [filhoId]: !pag[filhoId] }, { merge:true }); recontarMes(mes); }
+  catch (e) { toast('Erro: '+e.message,'err'); }
+}
+async function toggleAvisouAtraso(filhoId) {
+  const ped = S.mensPedidos[filhoId];
+  if (!ped) { toast('Esse filho ainda não tem cobrança gerada neste mês','err'); return; }
+  try {
+    await updateDoc(doc(dbPvd,'fin_mensalidade_pedidos',ped.id), { avisou_atraso: !ped.avisou_atraso });
+    recontarMes(S.mesMens);
+    toast(ped.avisou_atraso ? 'Acréscimo volta a valer' : 'Acréscimo removido','ok');
+  } catch (e) { toast('Erro: '+e.message,'err'); }
+}
+// O filho pede até o dia 5. Enquanto 'pedida', ele deve o mês inteiro: só a
+// decisão ('aprovada') zera a cobrança.
+function julgarIsencao(filhoId, veredito) {
+  const ped = S.mensPedidos[filhoId];
+  if (!ped) { toast('Esse filho ainda não tem cobrança gerada neste mês','err'); return; }
+  const nome = escapaHtml((S.filhos.find(f => f.id === filhoId) || {}).nome || 'este filho');
+  const pergunta = veredito === 'aprovada'
+    ? `Isentar ${nome} da contribuição deste mês? Sai da cobrança e do valor esperado.`
+    : `Recusar a isenção de ${nome}? O mês continua em aberto.`;
+  confirmar(pergunta, async () => {
+    const mes = S.mesMens;
+    try {
+      await updateDoc(doc(dbPvd,'fin_mensalidade_pedidos',ped.id), { isencao_status: veredito, isencao_julgada_em: new Date().toISOString() });
+      recontarMes(mes);
+      // Push pro filho. Falhar aqui não desfaz o veredito, que já está gravado.
+      const mesNome = new Date(mes+'-02T00:00:00').toLocaleDateString('pt-BR',{month:'long'});
+      _workerFetch('/avisar-filho', { filho_id: filhoId, url:'area-filho.html', tag:'mensalidade', ...(veredito === 'aprovada'
+        ? { titulo:`Deixa ${mesNome} com a gente`, corpo:'Você não precisa pagar esse mês, e isso não vira dívida nem acumula. Qualquer coisa a gente tá aqui.' }
+        : { titulo:`Sobre a contribuição de ${mesNome}`, corpo:'Esse mês a gente não conseguiu segurar pra você. Se tiver apertado mesmo, me chama que a gente pensa junto.' }) })
+        .catch(e => console.warn('avisar filho', e));
+      toast(veredito === 'aprovada' ? 'Isenção aprovada, e a pessoa foi avisada' : 'Isenção recusada, e a pessoa foi avisada','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+
+// ── Cobrança por WhatsApp (bot próprio) ──
+// URL, segredo e modelo moram no localStorage, com as mesmas chaves do
+// financeiro. Origem nova começa vazia: configura uma vez em "Configurar bot".
+const MSG_DEFAULT = `Olá {nome}! 🙏
+
+Passando para lembrar que a mensalidade do Terreiro Candieiro referente a {mes} ainda está em aberto.
+
+Valor: *{valor}*
+
+Quando puder regularizar, é só nos avisar. Qualquer dúvida, estamos à disposição.
+
+Axé! 🕯️`;
+const _ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch { return ''; } };
+const getMsgTemplate = () => _ls('candieiro_msg_template') || MSG_DEFAULT;
+function getPrazoNum(f) {
+  return f.prazo === '15' ? 15 : f.prazo === '20' ? 20 : f.prazo === 'ultimo' ? 31 : f.prazo === 'combinado' ? 99 : 10;
+}
+function buildMsg(f, mes) {
+  const [ano,m] = mes.split('-').map(Number);
+  const nomeMes = new Date(ano,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  return getMsgTemplate()
+    .replace(/{nome}/gi, (f.nome||'').split(' ')[0])
+    .replace(/{nomeCompleto}/gi, f.nome||'')
+    .replace(/{valor}/gi, reais(valorFilho(f)))
+    .replace(/{mes}/gi, nomeMes);
+}
+async function botRequest(path, body) {
+  const url = _ls('candieiro_bot_url').replace(/\/$/, '');
+  if (!url) throw new Error('URL do bot não configurada');
+  const res = await fetch(url + path, { method:'POST',
+    headers: { 'Content-Type':'application/json', 'x-secret-key': _ls('candieiro_bot_secret') }, body: JSON.stringify(body) });
+  if (!res.ok) { const err = await res.json().catch(() => ({ error:'Erro desconhecido' })); throw new Error(err.error || `HTTP ${res.status}`); }
+  return res.json();
+}
+// Status do bot: um fetch por minuto no máximo, e redesenha quando chega.
+let _bot = { em:0, st:null };
+function checarBot() {
+  const url = _ls('candieiro_bot_url').replace(/\/$/, '');
+  if (!url) { _bot = { em:Date.now(), st:null }; return; }
+  if (Date.now() - _bot.em < 60000) return;
+  _bot.em = Date.now();
+  fetch(url + '/status', { signal: AbortSignal.timeout(5000) }).then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(st => { _bot.st = st; if (S.route === 'mensalidades') renderRoute(); });
+}
+// Quem entra na cobrança: deve o mês e o prazo já passou (dia prazo+1 em
+// diante). Combinado sempre aparece, mas o envio é manual. Mês passado: todos.
+// Mês que ainda não começou (do dia 16 em diante já se abre o seguinte):
+// ninguém, tudo dentro do prazo. O financeiro punha todos na fila aqui.
+function filaCobranca() {
+  const mes = S.mesMens, hoje = hojeISO(), diaHoje = Number(hoje.slice(8,10));
+  const mesAtivo = hoje.slice(0,7) === mes, futuro = mes > hoje.slice(0,7);
+  const pendentes = S.filhos.filter(deveNoMes);
+  const cobrar = futuro ? [] : pendentes.filter(f => f.prazo === 'combinado' || !mesAtivo || diaHoje > getPrazoNum(f));
+  return { cobrar, aguardando: pendentes.length - cobrar.length, mesAtivo, diaHoje };
+}
+async function enviarCobranca(filhoId) {
+  const f = S.filhos.find(x => x.id === filhoId);
+  if (!f?.tel) { toast('Número não cadastrado','err'); return; }
+  try { await botRequest('/send', { telefone: f.tel, mensagem: buildMsg(f, S.mesMens), filhoNome: f.nome }); toast(`Mensagem enviada para ${f.nome}`,'ok'); }
+  catch (e) { toast('Erro: '+e.message,'err'); }
+}
+function dispararCobrancas() {
+  if (!_bot.st?.connected) { toast('Bot não conectado','err'); return; }
+  const n = filaCobranca().cobrar.filter(f => f.tel && f.prazo !== 'combinado').length;
+  if (!n) { toast('Nenhum número disponível para disparar','err'); return; }
+  confirmar(`Mandar a cobrança de WhatsApp pra ${n} pessoa${n>1?'s':''}?`, async () => {
+    try { await botRequest('/disparar', { mes: S.mesMens, template: getMsgTemplate() }); toast(`Disparando ${n} mensagens no servidor...`,'ok'); }
+    catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+function abrirModeloCobranca() {
+  openModal(`
+    <div class="modal-h"><h3>Mensagem de cobrança</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c"><div class="fi-group"><label>Modelo</label>
+      <textarea class="fi" id="cob-tpl" style="min-height:220px">${escapaHtml(getMsgTemplate())}</textarea>
+      <div style="font-size:12px;color:var(--text3);margin-top:4px">{nome} · {nomeCompleto} · {valor} · {mes}</div></div></div>
+    <div class="modal-f">
+      <button class="btn" onclick="document.getElementById('cob-tpl').value=window._app.MSG_DEFAULT">Restaurar padrão</button>
+      <button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="window._app.salvarModeloCobranca()">Salvar</button></div>`);
+}
+function salvarModeloCobranca() { _ls('candieiro_msg_template', $('#cob-tpl').value); closeModal(); toast('Modelo salvo','ok'); }
+function abrirBotConfig() {
+  openModal(`
+    <div class="modal-h"><h3>Bot de WhatsApp</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="fi-group"><label>URL do servidor</label><input class="fi" id="cfg-bot-url" value="${escapaHtml(_ls('candieiro_bot_url'))}" placeholder="https://..."/></div>
+      <div class="fi-group"><label>Segredo</label><input class="fi" id="cfg-bot-secret" type="password" value="${escapaHtml(_ls('candieiro_bot_secret'))}"/></div>
+      <div style="font-size:12px;color:var(--text3)">Fica só neste navegador.</div></div>
+    <div class="modal-f">
+      <button class="btn" onclick="window._app.abrirQR()">Abrir QR</button>
+      <button class="btn" onclick="closeModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="window._app.salvarBotConfig()">Salvar</button></div>`);
+}
+function salvarBotConfig() {
+  _ls('candieiro_bot_url', $('#cfg-bot-url').value.trim().replace(/\/$/, ''));
+  _ls('candieiro_bot_secret', $('#cfg-bot-secret').value.trim());
+  _bot.em = 0; closeModal(); toast('Configuração salva','ok'); renderRoute();
+}
+function abrirQR() {
+  const url = ($('#cfg-bot-url')?.value.trim() || _ls('candieiro_bot_url')).replace(/\/$/, '');
+  if (!url) { toast('Configure o URL primeiro','err'); return; }
+  window.open(url + '/qr', '_blank');
+}
+
+function renderMensalidades(c) {
+  const mes = S.mesMens;
+  ligarMens(mes); checarBot();
+  const peds = S.mensPedidos || {}, hoje = hojeISO();
+  const nomeMes = new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
+  const cab = `<div class="page-head"><div><div class="page-title">Mensalidades</div>
+      <div class="page-sub">Mês de cobrança: do dia 16 em diante já é o mês seguinte</div></div>
+    <div class="page-actions" style="align-items:center">
+      <button class="btn btn-sm" onclick="window._app.mudarMesMens(-1)" ${mes <= MENS_INICIO ? 'disabled' : ''}>◀</button>
+      <span style="font-weight:600;min-width:150px;text-align:center">${nomeMes}</span>
+      <button class="btn btn-sm" onclick="window._app.mudarMesMens(1)" ${mes >= mesDeCobranca() ? 'disabled' : ''}>▶</button></div></div>`;
+  if (S.pagMens === undefined) { c.innerHTML = cab + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>'; return; }
+
+  // Não bloqueia: sobe com a estimativa local e troca pelo número do Worker.
+  const doWorker = _mensDoWorker.ciclo === mes ? _mensDoWorker : null;
+  if (!doWorker) carregarMensalidadeDoWorker(mes).then(() => { if (S.route === 'mensalidades') renderRoute(); });
+  const w = id => doWorker?.porFilho?.[id] || null;
+  const cobravel = f => ehCobravel(f, peds[f.id]);
+  const cobraveis = S.filhos.filter(cobravel);
+  const pagos = cobraveis.filter(ehPago);
+  const pendentes = cobraveis.filter(f => !ehPago(f));
+  const isentos = S.filhos.filter(f => !cobravel(f));
+  const aJulgar = S.filhos.filter(f => peds[f.id]?.isencao_status === 'pedida');
+  // Arrecadado usa o valor realmente cobrado (pode ter acréscimo); esperado vem do Worker.
+  const valorDe = f => w(f.id)?.base ?? Number(f.valor) ?? 0;
+  const totalArr = pagos.reduce((s,f) => s + (Number(peds[f.id]?.valor_cobrado) || valorDe(f)), 0);
+  const totalEsp = cobraveis.reduce((s,f) => s + valorDe(f), 0);
+  const pct = totalEsp > 0 ? Math.round(totalArr/totalEsp*100) : 0;
+  const aviso = (!doWorker || doWorker.erro) ? `<div class="card" style="margin-bottom:14px;border-color:var(--amber);font-size:13px;color:var(--text2)">${doWorker?.erro
+      ? `Não consegui conferir os valores com o servidor (${escapaHtml(doWorker.erro)}). Os números abaixo são estimados pelo cadastro e podem divergir do que o filho vê.`
+      : 'Conferindo os valores com o servidor...'}</div>` : '';
+  const num = (v, l, cor='') => `<div style="min-width:110px"><div style="font-size:20px;font-weight:700${cor?`;color:${cor}`:''}">${v}</div><div style="font-size:12px;color:var(--text3)">${l}</div></div>`;
+  const stats = `<div class="card" style="margin-bottom:14px;display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+      ${num(`${pagos.length}/${cobraveis.length}`, 'pagaram')}${num(reais(totalArr), 'arrecadado', 'var(--green)')}
+      ${num(reais(totalEsp), 'esperado')}${num(reais(totalEsp-totalArr), 'em aberto', 'var(--red)')}
+      ${isentos.length ? num(isentos.length, 'isentos') : ''}${aJulgar.length ? num(aJulgar.length, 'isenção a julgar', 'var(--amber)') : ''}
+      <div style="flex:1;min-width:140px"><div style="font-size:12px;color:var(--text3);margin-bottom:6px">${pct}% arrecadado</div>
+        <div style="height:6px;background:var(--glass2);border-radius:3px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div></div></div>`;
+
+  // Cobrança: o resumo da fila e o bot, em cima da lista.
+  const fila = filaCobranca(), naFila = new Set(fila.cobrar.map(f => f.id));
+  const botUrl = _ls('candieiro_bot_url'), botOk = _bot.st?.connected === true;
+  const comTel = fila.cobrar.filter(f => f.tel && f.prazo !== 'combinado').length;
+  const semTel = fila.cobrar.filter(f => !f.tel).length;
+  const botChip = !botUrl ? '<span class="chip chip-amber">bot não configurado</span>'
+    : botOk ? '<span class="chip chip-green">bot conectado</span>' : '<span class="chip chip-red">bot offline</span>';
+  const cob = `<div class="card" style="margin-bottom:14px">
+    <div class="card-h"><div class="card-title">Cobrança por WhatsApp</div>${botChip}</div>
+    <div class="list-item" style="align-items:center;border:none;padding-left:0;padding-right:0">
+      <div class="li-main"><div class="li-meta"><span><b>${fila.cobrar.length}</b> pra cobrar</span><span><b>${fila.aguardando}</b> dentro do prazo</span><span><b>${semTel}</b> sem número</span>
+        ${botUrl ? `<span style="color:var(--text3)">disparo automático às ${_bot.st?.cronConfig?.hora || '9'}h, no dia seguinte ao prazo</span>` : ''}</div></div>
+      <div class="li-actions" style="align-items:center;gap:6px">
+        <button class="btn btn-sm btn-primary" onclick="window._app.dispararCobrancas()" ${botOk && comTel ? '' : `disabled title="${!botOk ? 'Bot não conectado' : 'Nenhum número disponível'}"`}>Disparar ${comTel || ''}</button>
+        <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>
+          <button class="btn btn-sm" onclick="window._app.abrirModeloCobranca()">Mensagem</button>
+          <button class="btn btn-sm" onclick="window._app.abrirBotConfig()">Configurar bot</button>
+          ${botUrl && !botOk ? `<a class="btn btn-sm" href="${escapaHtml(botUrl)}/qr" target="_blank" rel="noopener">Reconectar QR</a>` : ''}</div></details></div></div></div>`;
+
+  // Isento não entra na fila: aparece no filtro dele e no "todos".
+  const listas = { todos:S.filhos, pendente:pendentes, pago:pagos, isento:isentos };
+  const filtro = listas[S.mensFiltro] ? S.mensFiltro : 'todos';
+  const tabs = `<div class="tabs" style="margin-bottom:12px">${[['todos','Todos'],['pendente','Pendentes'],['pago','Pagos'],['isento','Isentos']].map(([k,l]) =>
+    `<button class="${filtro===k?'active':''}" onclick="window._app.filtroMens('${k}')">${l} (${listas[k].length})</button>`).join('')}</div>`;
+
+  const linha = f => {
+    const id = escapaJs(f.id), paid = ehPago(f), isento = !cobravel(f), ped = peds[f.id], wf = w(f.id);
+    // A data que o filho combinou vence a do cadastro, só neste mês.
+    const venc = isento ? null : (wf ? wf.vencimento
+      : (ped?.venc_combinado?.startsWith(mes+'-') ? ped.venc_combinado : vencimentoDoCiclo(f.prazo, mes)));
+    const atrasado = !paid && !isento && !!venc && hoje > venc;
+    const chips = [];
+    if (paid) chips.push('<span class="chip chip-green">pago</span>');
+    if (ped?.pago_automatico) chips.push(`<span class="chip chip-green">⚡ ${ped.metodo_pagamento === 'pix' ? 'PIX' : 'cartão'}${Number(ped.multa_aplicada) > 0 ? ` · +${reais(ped.multa_aplicada)} de atraso` : ''}</span>`
+      + (ped.pagamento_recibo_url ? ` <a href="${escapaHtml(ped.pagamento_recibo_url)}" target="_blank" rel="noopener" style="color:var(--green);font-size:12px">recibo</a>` : ''));
+    else if (ped?.pagamento_suspeito) chips.push(`<span class="chip chip-red" title="${escapaHtml(ped.pagamento_suspeito)}">⚠ valor divergente</span>`);
+    else if (atrasado) chips.push(ped?.avisou_atraso ? '<span class="chip">atraso avisado · sem acréscimo</span>' : `<span class="chip chip-red">atrasado · +${reais(10)}</span>`);
+    if (ped?.isencao_status === 'pedida') chips.push(`<span class="chip chip-amber">✋ pediu isenção</span>`);
+    else if (ped?.isencao_status === 'recusada') chips.push('<span class="chip">isenção recusada</span>');
+    else if (ped?.venc_combinado?.startsWith(mes+'-')) chips.push(`<span class="chip">📅 combinou dia ${ped.venc_combinado.slice(8,10)}</span>`);
+    if (!isento && !paid && !f.tel) chips.push('<span style="color:var(--red);font-size:12px">⚠ sem telefone</span>');
+    const motivo = ped?.isencao_status === 'pedida' ? ped.isencao_motivo : ped?.venc_combinado?.startsWith(mes+'-') ? ped.venc_combinado_motivo : '';
+
+    // Uma ação dourada: julgar o pedido de isenção, ou dar baixa. Resto no ⋯.
+    let acao = '', mais = '';
+    if (ped?.isencao_status === 'pedida') {
+      acao = `<button class="btn btn-sm btn-primary" onclick="window._app.julgarIsencao('${id}','aprovada')">Isentar</button>`;
+      mais += `<button class="btn btn-sm" onclick="window._app.julgarIsencao('${id}','recusada')">Recusar isenção</button>`;
+      if (!isento) mais += `<button class="btn btn-sm" onclick="window._app.togglePagMens('${id}')">${paid ? 'Desmarcar pago' : 'Marcar pago'}</button>`;
+    } else if (!isento && !paid) acao = `<button class="btn btn-sm btn-primary" onclick="window._app.togglePagMens('${id}')">Marcar pago</button>`;
+    // Desmarcar só desfaz a baixa na mão; o pago pelo checkout não sai daqui.
+    else if (!isento && paid && (S.pagMens || {})[f.id]) mais += `<button class="btn btn-sm" onclick="window._app.togglePagMens('${id}')">Desmarcar pago</button>`;
+    if (naFila.has(f.id) && f.tel) mais += `<button class="btn btn-sm" onclick="window._app.enviarCobranca('${id}')" ${botOk ? '' : 'disabled title="Bot não conectado"'}>💬 Enviar cobrança</button>`;
+    if (atrasado && ped && !ped.pago_automatico) mais += `<button class="btn btn-sm" onclick="window._app.toggleAvisouAtraso('${id}')">${ped.avisou_atraso ? 'Cobrar acréscimo' : 'Avisou o atraso'}</button>`;
+    mais += `<button class="btn btn-sm" onclick="window._app.openFilhoForm('${id}')">Editar valor e prazo</button>`;
+    return `<div class="list-item" style="align-items:center">
+      <div class="li-main">
+        <div class="li-name">${escapaHtml(f.nome || '(sem nome)')}</div>
+        <div class="li-meta" style="margin-top:3px"><strong style="color:var(--gold)">${rotuloIsento(f, ped)}</strong>
+          ${venc && !paid ? `<span>vence ${fmt.dataBr(venc)}</span>` : (!isento && f.prazo === 'combinado' && !paid ? `<span>${escapaHtml(f.prazoObs || 'data combinada')}</span>` : '')}
+          ${f.obs ? `<span title="${escapaHtml(f.obs)}">${escapaHtml(f.obs.length > 60 ? f.obs.slice(0,60)+'…' : f.obs)}</span>` : ''}${chips.join('')}</div>
+        ${motivo ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text2);font-style:italic">"${escapaHtml(String(motivo).slice(0,160))}"</div>` : ''}
+      </div>
+      <div class="li-actions" style="align-items:center;gap:6px">${acao}
+        <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${mais}</div></details></div>
+    </div>`;
+  };
+  // Pedido de isenção esperando decisão vai pro topo: tem prazo.
+  const lista = [...listas[filtro]].sort((a,b) => (peds[b.id]?.isencao_status === 'pedida') - (peds[a.id]?.isencao_status === 'pedida'));
+  c.innerHTML = cab + aviso + stats + cob + tabs
+    + `<div class="card">${lista.length ? lista.map(linha).join('') : '<div class="empty"><div class="empty-t">Nenhum filho neste filtro</div></div>'}</div>`;
 }
 
 function renderContas(c) {
@@ -10632,6 +10966,8 @@ window._app = {
   marcarPagoSemPedido,
   setPedTab,
   setPedidoStatus, mudarMesDinheiro, recontarMes,
+  mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
+  enviarCobranca, dispararCobrancas, abrirModeloCobranca, salvarModeloCobranca, abrirBotConfig, salvarBotConfig, abrirQR, MSG_DEFAULT,
   deletarPedido,
   reenviarEmailsPendentes, cobrarPedidoPorEmail, abrirFichaEmergencia, copiarLinkDePost,
   backfillAlunosRecorrentes,
