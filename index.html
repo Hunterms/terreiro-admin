@@ -12284,6 +12284,66 @@ const FONTES_DADOS = [
 
 function _linhasDe(f) { try { return f.linhas() || []; } catch { return []; } }
 
+// ── DINHEIRO NO BACKUP (UNIFICACAO fase 3, painel 9) ──────────────────────
+// Copiado do financeiro (js/app.js, DADOS): as mesmas tabelas, os mesmos
+// achatamentos. Diferença: lá tudo já estava em memória; aqui as coleções de
+// dinheiro só são lidas no clique (getDocs na hora), porque abrir a aba não
+// pode custar o banco inteiro (cota de 50 mil leituras/dia).
+// Venda estornada sai das somas mas fica no export: é o que se quer conferir.
+const _comId = d => ({ id:d.id, ...d.data() });
+const _nomeFilho = id => S.filhos?.find(f => f.id === id)?.nome || '?';
+const FONTES_DINHEIRO = [
+  { id:'mensalidades',     rotulo:'Mensalidades pagas',      col:'fin_pagamentos', achata: docs => docs.flatMap(d =>
+      Object.entries(d.data()).filter(([,v]) => v).map(([filhoId]) => ({ mes:d.id, filho_id:filhoId, nome:_nomeFilho(filhoId) }))) },
+  { id:'pedidos_mens',     rotulo:'Pedidos de mensalidade',  col:'fin_mensalidade_pedidos', sensivel:true },
+  { id:'gastos_fixos',     rotulo:'Gastos fixos',            col:'fin_gastos' },
+  { id:'gastos_var',       rotulo:'Gastos variáveis',        col:'fin_gastos_var' },
+  { id:'gastos_avulso',    rotulo:'Gastos avulsos',          col:'fin_gastos_avulso' },
+  { id:'gastos_pagos',     rotulo:'Baixas de gasto fixo',    col:'fin_gastos_pagos', achata: docs => docs.flatMap(d =>
+      Object.entries(d.data()).filter(([,v]) => v).map(([gastoId]) => ({ ciclo:d.id, gasto_id:gastoId, nome:S.gastos?.find(g => g.id === gastoId)?.nome || '?' }))) },
+  { id:'dividas',          rotulo:'Dívidas',                 col:'fin_dividas' },
+  { id:'doacoes',          rotulo:'Doações',                 col:'fin_doacoes' },
+  { id:'festas',           rotulo:'Festas, rifas e eventos', col:'fin_eventos' },
+  { id:'giras',            rotulo:'Giras (caixa)',           col:'eventos_caixa' },
+  { id:'repasses',         rotulo:'Repasses de consignação', col:'pdv_repasses' },
+  { id:'vendas',           rotulo:'Vendas da lojinha',       col:'sales', filtro: v => !v.cancelada },
+  { id:'vendas_estornadas',rotulo:'Vendas estornadas',       col:'sales', filtro: v => !!v.cancelada },
+  { id:'cursos',           rotulo:'Cursos',                  col:'fin_cursos' },
+  { id:'curso_alunos',     rotulo:'Alunos de curso',         col:'fin_curso_alunos', sensivel:true },
+  { id:'curso_pagamentos', rotulo:'Pagamentos de curso',     col:'fin_curso_pagamentos', achata: docs => docs.map(d =>
+      ({ chave:d.id, ...(typeof d.data()==='object' ? d.data() : { pago:d.data() }) })) },
+  { id:'reembolsos',       rotulo:'Reembolsos',              col:'fin_reembolsos', sensivel:true },
+  { id:'sonhos',           rotulo:'Sonhos',                  col:'fin_sonhos' },
+  // O painel de Estoque não veio pro admin, mas o dado continua no banco: backup é pra voltar.
+  { id:'estoque',          rotulo:'Estoque',                 col:'fin_estoque' },
+];
+// Lê cada coleção uma vez por clique, mesmo quando duas tabelas saem dela (vendas e estornadas).
+async function _lerDinheiro(fontes) {
+  const cache = {};
+  const ler = col => cache[col] ||= getDocs(collection(dbPvd, col)).then(s => s.docs);
+  const out = {};
+  for (const f of fontes) {
+    const docs = await ler(f.col);
+    const linhas = f.achata ? f.achata(docs) : docs.map(_comId);
+    out[f.id] = f.filtro ? linhas.filter(f.filtro) : linhas;
+  }
+  return out;
+}
+async function exportarDinheiro(id) {
+  const f = FONTES_DINHEIRO.find(x => x.id === id);
+  if (!f) return;
+  try {
+    const linhas = (await _lerDinheiro([f]))[f.id];
+    if (!linhas.length) { toast(`${f.rotulo}: nada pra exportar`, 'err'); return; }
+    _baixarArquivo(`candieiro-${f.id}-${_hojeISO()}.csv`, _paraCSV(linhas), 'text/csv');
+    toast(`${f.rotulo}: ${linhas.length} linha${linhas.length===1?'':'s'}`);
+  } catch (e) { toast(`${f.rotulo}: ${e.message}`, 'err'); }
+}
+// Timestamp do Firestore vira data legível no JSON (sem isso sai {seconds,nanoseconds}).
+function _jsonBackup(o) {
+  return JSON.stringify(o, function (k, v) { const x = this[k]; return x?.toDate ? x.toDate().toISOString() : v; }, 1);
+}
+
 function exportarDados(id) {
   const f = FONTES_DADOS.find(x => x.id === id);
   if (!f) return;
@@ -12293,11 +12353,17 @@ function exportarDados(id) {
   toast(`${f.rotulo}: ${linhas.length} linha${linhas.length===1?'':'s'}`);
 }
 
-function exportarBackupAdmin() {
+// Um backup só: a casa (já em memória, a aba liga tudo) e o dinheiro (lido agora).
+async function exportarBackupAdmin() {
   const tudo = { gerado_em: new Date().toISOString(), origem: 'terreiro-admin' };
   let total = 0;
   for (const f of FONTES_DADOS) { const l = _linhasDe(f); tudo[f.id] = l; total += l.length; }
-  _baixarArquivo(`candieiro-admin-backup-${_hojeISO()}.json`, JSON.stringify(tudo, null, 1), 'application/json');
+  toast('Lendo o dinheiro…');
+  try {
+    const din = await _lerDinheiro(FONTES_DINHEIRO);
+    for (const [id, l] of Object.entries(din)) { tudo['dinheiro_' + id] = l; total += l.length; }
+  } catch (e) { toast('Dinheiro ficou de fora: ' + e.message, 'err'); return; }
+  _baixarArquivo(`candieiro-backup-${_hojeISO()}.json`, _jsonBackup(tudo), 'application/json');
   toast(`Backup: ${total} registros`);
 }
 
@@ -12366,7 +12432,7 @@ function renderDados(c) {
       <div style="flex:1;min-width:260px;padding:15px;background:var(--glass);border:1px solid var(--border);border-radius:10px">
         <div style="font-weight:650;font-size:14px;margin-bottom:5px">Backup da casa</div>
         <div style="font-size:12.5px;color:var(--text2);line-height:1.5;margin-bottom:12px">
-          Tudo o que este app guarda, num arquivo. O dinheiro tem o backup dele no financeiro; este é o resto.
+          Tudo o que a casa guarda, dinheiro junto, num arquivo. O dinheiro é lido na hora do clique.
         </div>
         <button class="btn" onclick="window._app.exportarBackupAdmin()" style="width:auto;padding:9px 16px">Baixar (JSON)</button>
       </div>
@@ -12423,6 +12489,13 @@ function renderDados(c) {
         <button class="btn" ${n?'':'disabled style="opacity:.35"'} onclick="window._app.exportarDados('${escapaJs(f.id)}')" style="width:auto;padding:7px 14px;font-size:12.5px">CSV</button>
       </div>`;
     }).join('')}
+
+    <div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3);font-weight:700;margin:22px 0 4px">Dinheiro</div>
+    <div style="font-size:12.5px;color:var(--text2);margin-bottom:10px">Lido do banco só quando clica, por isso sem contagem aqui. Venda estornada sai em tabela própria.</div>
+    ${FONTES_DINHEIRO.map(f => `<div style="display:flex;gap:12px;align-items:center;padding:11px 15px;background:var(--glass);border:1px solid var(--border);border-radius:9px;margin-bottom:7px">
+        <div style="flex:1;min-width:0;font-size:13.5px">${escapaHtml(f.rotulo)}${f.sensivel?' <span class="chip" style="font-size:9.5px;background:rgba(155,89,182,.16);color:#b07cce">dado de pessoa</span>':''}</div>
+        <button class="btn" onclick="window._app.exportarDinheiro('${escapaJs(f.id)}')" style="width:auto;padding:7px 14px;font-size:12.5px">CSV</button>
+      </div>`).join('')}
   `;
 }
 
@@ -12433,7 +12506,7 @@ window._app = {
   julgarAcessoPdv,
   apagarPessoa,
   exportarDados,
-  exportarBackupAdmin,
+  exportarBackupAdmin, exportarDinheiro,
   exportarPessoa,
   toast,
   navigate,
