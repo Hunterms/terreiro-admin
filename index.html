@@ -313,6 +313,7 @@ const POR_ROTA = {
   // Lojinha e giras (sales, eventos_caixa) só do período aberto: ligarEntradasPeriodo().
   entradas: ['vendas_pedidos','adm_solicitacoes','adm_atendimentos','evento_inscricoes','eventos','fin_mensalidade_pedidos','fin_doacoes','fin_eventos'],
   sonhos: ['fin_sonhos'],   // lojinha do mês vem do adm_resumo (um doc)
+  cursos: ['fin_cursos','fin_curso_alunos'],   // pagamento: só o mês aberto, ligarCursoPag()
   avisos: ['adm_avisos','adm_avisos_lidos','adm_grupos'],
   lembretes: ['adm_escalas','eventos','adm_kanban'],
   perguntas: ['adm_perguntas','adm_respostas'],
@@ -951,7 +952,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos'];
+  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos','cursos'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1258,6 +1259,14 @@ function attachListeners() {
       S.finEventos = snap.docs.map(comTs);   // S.eventos é a agenda do site
       if (S.route === 'entradas') renderRoute();
     }));
+    ouvir('fin_cursos', () => onSnapshot(query(collection(dbPvd,'fin_cursos'), orderBy('nome')), snap => {
+      S.cursos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      if (S.route === 'cursos') renderRoute();
+    }));
+    ouvir('fin_curso_alunos', () => onSnapshot(collection(dbPvd,'fin_curso_alunos'), snap => {
+      S.cursoAlunos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      if (S.route === 'cursos') renderRoute();
+    }));
     ouvir('fin_sonhos', () => onSnapshot(collection(dbPvd,'fin_sonhos'), snap => {
       S.sonhos = snap.docs.map(d => ({ id:d.id, ...d.data() }));
       if (S.route === 'sonhos') renderRoute();
@@ -1305,7 +1314,7 @@ const GRUPOS = {
   vendas:      [['caixa','Pedidos'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes'],
                 ['solicitacoes','Consultas','caixa'],['pedidos','Loja','caixa']],
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
-  filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções']],
+  filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções'],['cursos','Cursos']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
   dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],
                 ['contas','Contas','gastos'],['giras','Giras','entradas']],
@@ -1388,6 +1397,7 @@ function renderRoute() {
     case 'gastos':        return renderGastos(c);
     case 'reembolsos':    return renderReembolsos(c);
     case 'sonhos':        return renderSonhos(c);
+    case 'cursos':        return renderCursos(c);
     // #giras (link do push da gira de ontem, no Worker) cai em Entradas, parte Giras.
     case 'giras':         S.entTab = 'giras'; return navigate('entradas');
     case 'visao':         return renderVisaoDinheiro(c);
@@ -6232,6 +6242,192 @@ function apagarSonho(id) {
   confirmar(`Remover <b>${escapaHtml(s.nome)}</b>?`, async () => {
     try { await deleteDoc(doc(dbPvd,'fin_sonhos',id)); toast('Removido','ok'); }
     catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+
+// ── FILHOS · CURSOS (UNIFICACAO fase 3, painel 7) ──────────────────────────
+// Copiado do financeiro (js/app.js, CURSOS): turmas em fin_cursos, alunos em
+// fin_curso_alunos, baixa em fin_curso_pagamentos/{cursoId:mes} = {alunoId:bool}.
+// São as turmas presenciais. O curso online (CURSOS.md) é outra coisa e não
+// existe ainda; produto recorrente da loja segue em vendas_alunos.
+// O mês é o da Mensalidades (S.mesMens, regra do dia 16): no financeiro um
+// seletor só mandava nas duas telas.
+// Receita de curso é do pai de santo, fora do caixa (nota do financeiro): o
+// adm_resumo não soma. recontarMes vai só porque é a regra de quem grava dinheiro.
+S.cursoTab = S.cursoTab || 'turmas';
+S.cursoPag = S.cursoPag || {};
+S.turmaAberta = S.turmaAberta || {};
+// Valor vazio no aluno = o da turma. 0 é isento.
+const valorAluno = (a, t) => a.valor != null ? Number(a.valor) : (Number(t?.valor) || 0);
+// Um doc por turma no mês aberto, em vez da coleção inteira (todos os meses).
+let _cursoPagChave = null, _cursoPagUnsubs = [];
+function ligarCursoPag(mes) {
+  const ids = S.cursos.map(t => t.id), chave = mes + '|' + ids.join(',');
+  if (_cursoPagChave === chave) return;
+  _cursoPagUnsubs.forEach(u => u());
+  _cursoPagChave = chave;
+  _cursoPagUnsubs = ids.map(id => onSnapshot(doc(dbPvd,'fin_curso_pagamentos', id+':'+mes), snap => {
+    S.cursoPag[id+':'+mes] = snap.exists() ? snap.data() : {};
+    if (S.route === 'cursos') renderRoute();
+  }));
+}
+function contaTurma(t, mes) {
+  const alunos = S.cursoAlunos.filter(a => a.cursoId === t.id), pag = S.cursoPag[t.id+':'+mes] || {};
+  const pagos = alunos.filter(a => pag[a.id]);
+  const arr = pagos.reduce((s,a) => s + valorAluno(a,t), 0), esp = alunos.reduce((s,a) => s + valorAluno(a,t), 0);
+  return { alunos, pag, pagos, arr, esp, pct: esp > 0 ? Math.round(arr/esp*100) : 0 };
+}
+function renderCursos(c) {
+  const mes = S.mesMens, tab = S.cursoTab;
+  const nomeMes = new Date(mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}).replace(/^./, l => l.toUpperCase());
+  const cab = `<div class="page-head"><div><div class="page-title">Cursos</div>
+      <div class="page-sub">Turmas e alunos. A receita é do pai de santo, fora do caixa da casa.</div></div>
+    <div class="page-actions" style="align-items:center">
+      <button class="btn btn-sm" onclick="window._app.mudarMesMens(-1)" ${mes <= MENS_INICIO ? 'disabled' : ''}>◀</button>
+      <span style="font-weight:600;min-width:150px;text-align:center">${nomeMes}</span>
+      <button class="btn btn-sm" onclick="window._app.mudarMesMens(1)" ${mes >= mesDeCobranca() ? 'disabled' : ''}>▶</button>
+      <button class="btn btn-sm btn-primary" onclick="window._app.formTurma()">Nova turma</button></div></div>`;
+  const tabs = `<div class="tabs" style="margin-bottom:12px">${[['turmas','Turmas'],['financeiro','Financeiro']].map(([k,l]) =>
+    `<button class="${tab===k?'active':''}" onclick="window._app.setCursoTab('${k}')">${l}</button>`).join('')}</div>`;
+  const carregando = cab + tabs + '<div class="card"><div class="empty"><div class="empty-t">Carregando…</div></div></div>';
+  if (!S.cursos || !S.cursoAlunos) { c.innerHTML = carregando; return; }
+  ligarCursoPag(mes);
+  if (S.cursos.some(t => !S.cursoPag[t.id+':'+mes])) { c.innerHTML = carregando; return; }
+  if (!S.cursos.length) { c.innerHTML = cab + tabs + '<div class="card"><div class="empty"><div class="empty-t">Nenhuma turma cadastrada ainda</div></div></div>'; return; }
+
+  if (tab === 'financeiro') {
+    let esp = 0, arr = 0;
+    const linhas = S.cursos.map(t => { const k = contaTurma(t, mes); esp += k.esp; arr += k.arr;
+      return `<div class="list-item" style="align-items:center"><div class="li-main">
+          <div class="li-name">${escapaHtml(t.nome)} <span style="font-weight:400;color:var(--text3)">${escapaHtml(t.turma||'')}</span></div>
+          <div class="li-meta"><span>${k.alunos.length} aluno${k.alunos.length===1?'':'s'} · ${k.pct}% pago</span></div></div>
+        <div style="text-align:right"><div style="font-weight:700;color:var(--green)">${reais(k.arr)}</div><div style="font-size:12px;color:var(--text3)">de ${reais(k.esp)}</div></div></div>`; }).join('');
+    const num = (v, l, cor='') => `<div style="min-width:110px"><div style="font-size:20px;font-weight:700${cor?`;color:${cor}`:''}">${v}</div><div style="font-size:12px;color:var(--text3)">${l}</div></div>`;
+    c.innerHTML = cab + tabs + `<div class="card" style="margin-bottom:14px;display:flex;gap:18px;flex-wrap:wrap">
+        ${num(reais(arr), 'arrecadado no mês', 'var(--green)')}${num(reais(esp), 'esperado (todos os alunos)')}${num(S.cursos.length, 'turmas ativas')}</div>
+      <div class="card"><div class="card-h"><div class="card-title">Receita por turma</div></div>${linhas}</div>`;
+    return;
+  }
+
+  const ehFilho = a => a.filhoId && S.filhos.some(f => f.id === a.filhoId);
+  const turma = t => {
+    const k = contaTurma(t, mes), tid = escapaJs(t.id), aberta = !!S.turmaAberta[t.id];
+    const aluno = a => {
+      const id = escapaJs(a.id), paid = !!k.pag[a.id], v = valorAluno(a,t);
+      let mais = paid ? `<button class="btn btn-sm" onclick="window._app.togglePagCurso('${tid}','${id}')">Desmarcar pago</button>` : '';
+      mais += `<button class="btn btn-sm" onclick="window._app.formAlunoCurso('${tid}','${id}')">Editar</button>`;
+      if (!ehFilho(a)) mais += `<button class="btn btn-sm" onclick="window._app.alunoParaFilho('${id}')">Virar filho da casa</button>`;
+      mais += `<button class="btn btn-sm" onclick="window._app.apagarAlunoCurso('${id}')">Remover</button>`;
+      return `<div class="list-item" style="align-items:center"><div class="li-main">
+          <div class="li-name">${escapaHtml(a.nome||'(sem nome)')}${ehFilho(a) ? ' <span title="Filho da casa" style="color:var(--gold);font-size:12px">★</span>' : ''}</div>
+          <div class="li-meta" style="margin-top:3px"><strong style="color:var(--gold)">${a.valor === 0 ? 'Isento' : reais(v)}</strong>
+            ${a.tel ? `<span>${escapaHtml(a.tel)}</span>` : ''}${a.obs ? `<span>${escapaHtml(a.obs)}</span>` : ''}${paid ? '<span class="chip chip-green">pago</span>' : ''}</div></div>
+        <div class="li-actions" style="align-items:center;gap:6px">${paid ? '' : `<button class="btn btn-sm btn-primary" onclick="window._app.togglePagCurso('${tid}','${id}')">Marcar pago</button>`}
+          <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${mais}</div></details></div></div>`;
+    };
+    return `<div class="card" style="margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="li-main" style="cursor:pointer" onclick="window._app.abrirTurma('${tid}')">
+          <div class="li-name">${aberta ? '▾' : '▸'} ${escapaHtml(t.nome)} <span style="font-weight:400;color:var(--text3)">${escapaHtml(t.turma||'')}</span></div>
+          <div class="li-meta" style="margin-top:3px"><span>${k.alunos.length} aluno${k.alunos.length===1?'':'s'}</span>
+            ${k.alunos.length ? `<span style="color:var(--green)">${reais(k.arr)} de ${reais(k.esp)}</span><span class="chip${k.pct >= 100 ? ' chip-green' : ''}">${k.pagos.length}/${k.alunos.length} · ${k.pct}%</span>` : ''}</div></div>
+        <div class="li-actions" style="align-items:center;gap:6px"><details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>
+          <button class="btn btn-sm" onclick="window._app.formAlunoCurso('${tid}')">Adicionar aluno</button>
+          <button class="btn btn-sm" onclick="window._app.apagarTurma('${tid}')">Remover turma</button></div></details></div></div>
+      ${aberta ? `<div style="margin-top:10px">${k.alunos.map(aluno).join('') || '<div class="empty-s" style="padding:10px 0">Nenhum aluno ainda.</div>'}
+        <button class="btn btn-sm" style="margin-top:10px" onclick="window._app.formAlunoCurso('${tid}')">Adicionar aluno</button></div>` : ''}</div>`;
+  };
+  c.innerHTML = cab + tabs + S.cursos.map(turma).join('');
+}
+// Campos iguais aos do saveCurso do financeiro.
+function formTurma() {
+  openModal(`<div class="modal-h"><h3>Nova turma</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      <div class="fi-group"><label>Nome do curso</label><input class="fi" id="tc-nome" placeholder="Ex: Curso de Obá"/></div>
+      <div class="fi-group"><label>Identificação da turma</label><input class="fi" id="tc-turma" placeholder="Ex: Turma Jan/26"/></div>
+      <div class="fi-group"><label>Mensalidade padrão (R$)</label><input class="fi" id="tc-valor" type="number" step="0.01" min="0"/></div>
+      <div class="fi-group"><label>Data de início</label><input class="fi" id="tc-inicio" type="date" value="${hojeISO()}"/></div>
+      <div class="fi-group"><label>Descrição</label><textarea class="fi" id="tc-desc" rows="3"></textarea></div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="tc-ok">Criar turma</button></div>`);
+  $('#tc-ok').onclick = async () => {
+    const nome = $('#tc-nome').value.trim(), turma = $('#tc-turma').value.trim();
+    if (!nome || !turma) { toast('Preencha nome e turma','err'); return; }
+    try {
+      await addDoc(collection(dbPvd,'fin_cursos'), { nome, turma, valor: parseFloat($('#tc-valor').value) || 0,
+        inicio: $('#tc-inicio').value, desc: $('#tc-desc').value.trim(), ativo: true });
+      closeModal(); toast('Turma criada','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+// Como no financeiro, apaga só a turma; os alunos ficam no banco.
+function apagarTurma(id) {
+  const t = S.cursos.find(x => x.id === id); if (!t) return;
+  confirmar(`Remover a turma <b>${escapaHtml(t.nome)}</b>?`, async () => {
+    try { await deleteDoc(doc(dbPvd,'fin_cursos',id)); toast('Removida','ok'); } catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+// Novo (com turma) ou edição (com aluno). No novo dá pra importar um filho da
+// casa: é o "filho vira aluno" do financeiro, com select no lugar da busca.
+function formAlunoCurso(cursoId, alunoId = null) {
+  const a = alunoId ? S.cursoAlunos.find(x => x.id === alunoId) : null;
+  if (alunoId && !a) return;
+  const t = S.cursos.find(x => x.id === (a?.cursoId || cursoId));
+  const opt = (v, l, sel) => `<option value="${escapaHtml(v)}" ${sel ? 'selected' : ''}>${escapaHtml(l)}</option>`;
+  const prazo = a?.prazo || '10';
+  openModal(`<div class="modal-h"><h3>${a ? 'Editar aluno' : 'Adicionar aluno à turma'}</h3><button class="btn-close" onclick="closeModal()">✕</button></div>
+    <div class="modal-c">
+      ${a ? '' : `<div class="fi-group"><label>Turma</label><select class="fi" id="ca-turma">${S.cursos.map(x => opt(x.id, `${x.nome} · ${x.turma||''}`, x.id === cursoId)).join('')}</select></div>
+      <div class="fi-group"><label>Filho da casa (opcional)</label><select class="fi" id="ca-filho" onchange="window._app.preencherAlunoDoFilho(this.value)">
+        <option value="">Novo cadastro</option>${S.filhos.map(f => opt(f.id, f.nome)).join('')}</select></div>`}
+      <div class="fi-group"><label>Nome</label><input class="fi" id="ca-nome" value="${escapaHtml(a?.nome||'')}"/></div>
+      <div class="fi-group"><label>WhatsApp (com DDD)</label><input class="fi" id="ca-tel" type="tel" value="${escapaHtml(a?.tel||'')}" placeholder="11999998888"/></div>
+      <div class="fi-group"><label>Mensalidade (R$)</label><input class="fi" id="ca-valor" type="number" step="0.01" min="0" value="${a?.valor ?? ''}" placeholder="Vazio = valor da turma (${reais(t?.valor)})"/></div>
+      <div class="fi-group"><label>Prazo de pagamento</label><select class="fi" id="ca-prazo">${[['10','Dia 10'],['15','Dia 15'],['20','Dia 20'],['combinado','Data combinada']].map(([v,l]) => opt(v, l, v === prazo)).join('')}</select></div>
+      <div class="fi-group"><label>Observação</label><input class="fi" id="ca-obs" value="${escapaHtml(a?.obs||'')}"/></div>
+    </div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" id="ca-ok">${a ? 'Salvar' : 'Adicionar'}</button></div>`);
+  $('#ca-ok').onclick = async () => {
+    const nome = $('#ca-nome').value.trim(), v = $('#ca-valor').value;
+    if (!nome) { toast('Informe o nome do aluno','err'); return; }
+    // No financeiro vazio virava 0 (isento) apesar do "valor padrão da turma".
+    const dados = { nome, tel: $('#ca-tel').value.replace(/\D/g,''), valor: v === '' ? null : (parseFloat(v) || 0),
+      prazo: $('#ca-prazo').value, obs: $('#ca-obs').value.trim() };
+    try {
+      if (a) await updateDoc(doc(dbPvd,'fin_curso_alunos',a.id), dados);
+      else await addDoc(collection(dbPvd,'fin_curso_alunos'), { ...dados, cursoId: $('#ca-turma').value, filhoId: $('#ca-filho').value || null });
+      closeModal(); toast(a ? 'Aluno atualizado' : 'Aluno adicionado','ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
+  };
+}
+function preencherAlunoDoFilho(filhoId) {
+  const f = S.filhos.find(x => x.id === filhoId); if (!f) return;
+  $('#ca-nome').value = f.nome || ''; $('#ca-tel').value = f.tel || '';
+  $('#ca-prazo').value = ['10','15','20','combinado'].includes(String(f.prazo)) ? String(f.prazo) : '10';
+  $('#ca-obs').value = f.obs || '';
+}
+async function togglePagCurso(cursoId, alunoId) {
+  const mes = S.mesMens, pag = S.cursoPag[cursoId+':'+mes] || {};
+  try { await setDoc(doc(dbPvd,'fin_curso_pagamentos',cursoId+':'+mes), { [alunoId]: !pag[alunoId] }, { merge:true }); recontarMes(mes); }
+  catch (e) { toast('Erro ao salvar: '+e.message,'err'); }
+}
+function apagarAlunoCurso(id) {
+  const a = S.cursoAlunos.find(x => x.id === id); if (!a) return;
+  confirmar(`Remover <b>${escapaHtml(a.nome)}</b> da turma?`, async () => {
+    try { await deleteDoc(doc(dbPvd,'fin_curso_alunos',id)); toast('Removido','ok'); } catch (e) { toast('Erro: '+e.message,'err'); }
+  });
+}
+// Aluno vira filho: mesmos campos do financeiro (R$ 200, dia 10). A ficha
+// completa se acerta depois em Filhos.
+function alunoParaFilho(id) {
+  const a = S.cursoAlunos.find(x => x.id === id); if (!a) return;
+  if (S.filhos.some(f => f.nome === a.nome)) { toast(`${a.nome} já está cadastrado na casa`,'err'); return; }
+  confirmar(`Cadastrar <b>${escapaHtml(a.nome)}</b> como filho da casa? Entra com mensalidade de R$ 200, dia 10. O resto da ficha se ajusta em Filhos.`, async () => {
+    try {
+      const novo = await addDoc(collection(dbPvd,'fin_filhos'), { nome: a.nome, tel: a.tel||'', valor: 200, prazo: '10', prazoObs: '', obs: 'Aluno de curso', criadoEm: serverTimestamp() });
+      await updateDoc(doc(dbPvd,'fin_curso_alunos',id), { filhoId: novo.id });
+      toast(`${a.nome} entrou na casa`,'ok');
+    } catch (e) { toast('Erro: '+e.message,'err'); }
   });
 }
 
@@ -11506,6 +11702,8 @@ window._app = {
   setPedidoStatus, mudarMesDinheiro, recontarMes,
   setEntTab: k => { S.entTab = k; renderRoute(); }, formEntrada, apagarEntrada,
   setSonhoTab: k => { S.sonhoTab = k; renderRoute(); }, formSonho, aportarSonho, aporteMensalSonho, apagarSonho,
+  setCursoTab: k => { S.cursoTab = k; renderRoute(); }, abrirTurma: id => { S.turmaAberta[id] = !S.turmaAberta[id]; renderRoute(); },
+  formTurma, apagarTurma, formAlunoCurso, preencherAlunoDoFilho, togglePagCurso, alunoParaFilho, apagarAlunoCurso,
   mudarMesMens, filtroMens: k => { S.mensFiltro = k; renderRoute(); }, togglePagMens, toggleAvisouAtraso, julgarIsencao,
   setGastoTab: k => { S.gastoTab = k; renderRoute(); }, baixaConta, formGasto, apagarGasto, formDivida, pagarDivida,
   filtroReemb: k => { S.reembTab = k; renderRoute(); }, aprovarReembolso, pagarReembolso, rejeitarReembolso, apagarReembolso,
