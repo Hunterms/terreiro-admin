@@ -43,4 +43,40 @@ Comportamento que o print não mostra e tem que vir junto:
 - reembolso: aprovar, pagar, rejeitar
 - relatório: HTML do mês e relatório da família, janela de impressão
 - dados: CSV e backup; venda estornada sai das somas e fica no export
-- cupom fiscal por IA: existe e está desligado
+- cupom fiscal por IA e Estoque: NÃO vêm (Hunter, 17/12)
+
+## Plano de execução
+
+### Fase 1 · Casca (menu de 7 e abas)
+Princípio: cada aba é uma rota que já existe. `garantirRota()` já liga só as coleções da rota, então aba que não abre não lê nada. Nenhuma rota muda de nome: link de notificação (`#hash`) continua chegando.
+1. `GRUPOS` no código: item do menu → lista de [rota, rótulo]. Uma fonte só pra menu, abas, barra do celular e badge.
+   - Hoje: dashboard
+   - Vendas: solicitacoes (Pedidos de consulta) · pedidos (Pedidos da loja) · agenda · servicos · produtos · consulentes
+   - Casa: calendario · escalas · controle-disp · kanban
+   - Filhos: filhos · funcoes
+   - Comunicação: avisos · grupos · lembretes · perguntas
+   - Dinheiro: contas · entradas (+ link Financeiro até a fase 3)
+   - Ajustes: config-agendamento · links · acessos · importar · visitas · inteligencia · uso · dados
+   - fora: despensa
+2. Menu lateral com 7 botões gerados do `GRUPOS`. Clique vai pra última aba aberta daquele item (guardada no localStorage), ou a primeira.
+3. Barra de abas acima do conteúdo (`#route-tabs`), desenhada no `navigate()`. Some quando o item tem uma aba só.
+4. Badges: os 4 spans atuais (`sol-badge`, `ped-badge`, `contas-badge`, `acessos-badge`) continuam existindo, escondidos, pra não mexer nas 4 funções que os preenchem. `badgeGrupos()` soma por item e põe o número no menu e em cada aba.
+5. Barra do celular: Hoje · Vendas · Casa · Dinheiro · Mais.
+6. Títulos batem com a aba: Kanban→Tarefas, Inteligência→Oportunidades, Contas fixas→Contas, Solicitações de agendamento→Pedidos de consulta, Controle de disponibilidade→Disponibilidade, Grupos de envio→Grupos, Pedidos de venda→Pedidos da loja, Configuração do agendamento público→Agendamento.
+7. Conferir no Chrome, no domínio: as 27 abas abrem, badge soma, hash antigo cai na aba certa, celular (390px).
+
+### Fase 1b · Caixa única e Hoje
+1. Aba Pedidos de Vendas junta consulta e loja (etiqueta Consulta/Loja), uma ação dourada por linha, o resto no ⋯.
+2. Hoje vira painel do dia: pra decidir, agenda de hoje, próxima gira e escala, casa (tarefas, disponibilidade), dinheiro vencido.
+
+### Fase 2 · Resumo do mês
+1. Worker: `resumirMes(mes)` lê o mês das coleções de dinheiro e grava `adm_resumo/AAAA-MM` (entradas por tipo e dia, saídas por categoria, mensalidade pagos/esperado/isentos, lojinha, horários abertos).
+2. Rota `/resumo` (admin chama depois de gravar dinheiro) e passo de hora em hora no cron (pega PDV e site).
+3. Teste `test-resumo.mjs` com dados falsos; smoke no publicar.sh.
+4. Agenda troca a tabela de 60 dias pelo número do resumo.
+
+### Fase 3 · Financeiro dentro do admin
+Ordem: Visão geral → Mensalidades + Cobranças (aba em Filhos) → Reembolsos → Gastos (Contas vira parte) → Entradas (doações, festas, giras) → Sonhos → Cursos → Relatório → Dados.
+Cada painel: copiar a função do `app.js`, ligar as coleções via `ROTAS`, conferir regra do Firestore, testar a ação que grava, comparar número com o financeiro no mesmo mês. Fim: financeiro redireciona pro admin.
+
+### Fase 4 · Agenda e agendar no formato do Cruzo

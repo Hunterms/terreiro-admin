@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="Candieiro"/>
 <!-- Google Identity Services pra OAuth com Calendar -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<link rel="stylesheet" href="css/main.css?v=20261126c"/><!-- troca o ?v= quando mudar o CSS: o navegador guarda o velho -->
+<link rel="stylesheet" href="css/main.css?v=20261217a"/><!-- troca o ?v= quando mudar o CSS: o navegador guarda o velho -->
 </head>
 <body>
 
@@ -51,125 +51,37 @@
     </div>
 
     <nav class="sidebar-nav" id="nav-admin">
-      <button data-route="dashboard" class="active">
+      <button data-grupo="hoje">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        Hoje
+        Hoje <span class="nav-n" style="display:none"></span>
       </button>
-      <div class="section-label">Agenda do Pai</div>
-      <button data-route="agenda">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        Agenda
-      </button>
-      <button data-route="solicitacoes">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-        Pedidos de consulta <span id="sol-badge" style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;padding:1px 6px;border-radius:9px;font-weight:700;display:none"></span>
-      </button>
-      <button data-route="consulentes">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-3-3.87"/><path d="M4 21v-2a4 4 0 014-4h4a4 4 0 014 4v2"/><circle cx="10" cy="7" r="4"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
-        Consulentes
-      </button>
-      <button data-route="servicos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path d="M12 6v6l4 2"/></svg>
-        Serviços
-      </button>
-      <div class="section-label">Giras</div>
-      <button data-route="calendario">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-        Calendário
-      </button>
-      <button data-route="escalas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
-        Escalas
-      </button>
-      <button data-route="controle-disp">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><polyline points="9 14 11 16 15 12"/></svg>
-        Disponibilidade
-      </button>
-      <button data-route="kanban">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="18"/><rect x="11" y="3" width="6" height="12"/><rect x="19" y="3" width="2" height="6"/></svg>
-        Tarefas
-      </button>
-      <button data-route="despensa">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18M5 6v12M19 6v12"/></svg>
-        Despensa
-      </button>
-      <div class="section-label">Pessoas</div>
-      <button data-route="filhos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
-        Filhos
-      </button>
-      <button data-route="funcoes">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15 8 22 9 17 14 18 21 12 18 6 21 7 14 2 9 9 8 12 2"/></svg>
-        Funções
-      </button>
-      <button data-route="grupos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
-        Grupos
-      </button>
-      <button data-route="avisos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-        Avisos
-      </button>
-      <button data-route="perguntas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        Perguntas
-      </button>
-      <button data-route="lembretes">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-        Lembretes
-      </button>
-      <div class="section-label">Dinheiro</div>
-      <button data-route="contas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-        Contas a pagar <span id="contas-badge" style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;padding:1px 6px;border-radius:9px;font-weight:700;display:none"></span>
-      </button>
-      <button data-route="entradas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-        Entradas
-      </button>
-      <a class="nav-ext" href="https://financeiro.terreirodocandieiro.com.br" target="_blank" rel="noopener">Financeiro completo ↗</a>
-      <div class="section-label">Loja</div>
-      <button data-route="pedidos">
+      <button data-grupo="vendas">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
-        Pedidos <span id="ped-badge" style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;padding:1px 6px;border-radius:9px;font-weight:700;display:none"></span>
+        Vendas <span class="nav-n" style="display:none"></span>
       </button>
-      <button data-route="produtos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-        Produtos
+      <button data-grupo="casa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        Casa <span class="nav-n" style="display:none"></span>
       </button>
-      <button data-route="inteligencia">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-7"/></svg>
-        Oportunidades
+      <button data-grupo="filhos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+        Filhos <span class="nav-n" style="display:none"></span>
       </button>
-      <button data-route="visitas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-        Visitas do site
+      <button data-grupo="comunicacao">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+        Comunicação <span class="nav-n" style="display:none"></span>
       </button>
-      <div class="section-label">Ajustes</div>
-      <button data-route="config-agendamento">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-        Agendamento
+      <button data-grupo="dinheiro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+        Dinheiro <span class="nav-n" style="display:none"></span>
       </button>
-      <button data-route="links">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
-        Links
+      <button data-grupo="ajustes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+        Ajustes <span class="nav-n" style="display:none"></span>
       </button>
-      <button data-route="acessos">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
-        Acessos ao PDV <span id="acessos-badge" style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;padding:1px 6px;border-radius:9px;font-weight:700;display:none"></span>
-      </button>
-      <button data-route="importar">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Importar calendário
-      </button>
-      <button data-route="uso">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-        Uso do banco
-      </button>
-      <button data-route="dados">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Backup
-      </button>
+      <div hidden>
+        <span id="sol-badge"></span><span id="ped-badge"></span><span id="contas-badge"></span><span id="acessos-badge"></span>
+      </div>
     </nav>
 
     <nav class="sidebar-nav" id="nav-filho" style="display:none">
@@ -214,13 +126,14 @@
     <button class="menu-toggle" id="menu-toggle" aria-label="Abrir menu" onclick="document.getElementById('sidebar').classList.add('open');document.getElementById('sidebar-bd').classList.add('show')">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
     </button>
+    <div id="route-tabs"></div>
     <div id="route-content"></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Navegação principal">
-    <button data-route="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Hoje</button>
-    <button data-route="agenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Agenda</button>
-    <button data-route="calendario"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Giras</button>
-    <button data-route="contas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20"/></svg>Dinheiro</button>
+    <button data-grupo="hoje"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Hoje</button>
+    <button data-grupo="vendas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Vendas</button>
+    <button data-grupo="casa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Casa</button>
+    <button data-grupo="dinheiro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20"/></svg>Dinheiro</button>
     <button data-mais onclick="document.getElementById('sidebar').classList.add('open');document.getElementById('sidebar-bd').classList.add('show')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>Mais</button>
   </nav>
   <div id="sidebar-bd" onclick="document.getElementById('sidebar').classList.remove('open');this.classList.remove('show')"></div>
@@ -1051,9 +964,9 @@ function setupNav() {
   $('#nav-filho').style.display = S.role === 'filho' ? '' : 'none';
   const navEl = S.role === 'admin' ? $('#nav-admin') : $('#nav-filho');
   const tb = document.getElementById('tabbar'); if (tb) tb.style.display = S.role === 'admin' ? '' : 'none';
-  [...navEl.querySelectorAll('button'), ...(S.role === 'admin' ? document.querySelectorAll('#tabbar [data-route]') : [])].forEach(b => {
+  [...navEl.querySelectorAll('button'), ...(S.role === 'admin' ? document.querySelectorAll('#tabbar [data-grupo]') : [])].forEach(b => {
     b.onclick = () => {
-      navigate(b.dataset.route);
+      navigate(b.dataset.grupo ? abaDoGrupo(b.dataset.grupo) : b.dataset.route);
       // Fecha sidebar em mobile depois de navegar
       const sb = $('#sidebar'); const bd = $('#sidebar-bd');
       if (sb && sb.classList.contains('open')) { sb.classList.remove('open'); if (bd) bd.classList.remove('show'); }
@@ -1115,7 +1028,7 @@ function attachListeners() {
   ouvir('pdv_cadastros', () => onSnapshot(query(collection(dbPvd,'pdv_cadastros'), where('status','==','pendente')), snap => {
     S.acessosPdv = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     const badge = $('#acessos-badge');
-    if(badge) { badge.textContent = S.acessosPdv.length; badge.style.display = S.acessosPdv.length ? '' : 'none'; }
+    if(badge) { badge.textContent = S.acessosPdv.length; badge.style.display = S.acessosPdv.length ? '' : 'none'; badgeGrupos(); }
     if(S.route === 'acessos') renderRoute();
   }));
 
@@ -1336,6 +1249,49 @@ function badgeContas() {
   const n = contasVencidas().length;
   el.textContent = n;
   el.style.display = n ? '' : 'none';
+  badgeGrupos();
+}
+
+// ── MENU: 7 itens, cada um com abas ────────────────────────────────────────
+// Cada aba é uma rota que já existe: garantirRota() liga só as coleções dela,
+// então aba que não abre não lê nada, e o #hash antigo continua chegando.
+// Fonte única pro menu, pras abas, pra barra do celular e pros badges.
+const GRUPOS = {
+  hoje:        [['dashboard','Hoje']],
+  vendas:      [['solicitacoes','Pedidos de consulta'],['pedidos','Pedidos da loja'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes']],
+  casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
+  filhos:      [['filhos','Filhos'],['funcoes','Funções']],
+  comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
+  dinheiro:    [['contas','Contas'],['entradas','Entradas']],
+  ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
+};
+// Quem conta o quê: os spans escondidos do menu são preenchidos pelas funções
+// de sempre; aqui só se soma por item.
+const BADGE_DA_ROTA = { solicitacoes:'sol-badge', pedidos:'ped-badge', contas:'contas-badge', acessos:'acessos-badge' };
+function grupoDaRota(r) { return Object.keys(GRUPOS).find(g => GRUPOS[g].some(([x]) => x === r)); }
+function abaDoGrupo(g) {
+  let r = null; try { r = localStorage.getItem('aba:' + g); } catch {}
+  return GRUPOS[g].some(([x]) => x === r) ? r : GRUPOS[g][0][0];
+}
+function numDaRota(r) { const el = BADGE_DA_ROTA[r] && document.getElementById(BADGE_DA_ROTA[r]); return el && el.style.display !== 'none' ? Number(el.textContent) || 0 : 0; }
+function badgeGrupos() {
+  document.querySelectorAll('#nav-admin [data-grupo]').forEach(b => {
+    const n = GRUPOS[b.dataset.grupo].reduce((s, [r]) => s + numDaRota(r), 0);
+    const el = b.querySelector('.nav-n'); el.textContent = n; el.style.display = n ? '' : 'none';
+  });
+  document.querySelectorAll('#route-tabs [data-aba]').forEach(b => {
+    const n = numDaRota(b.dataset.aba), el = b.querySelector('small');
+    if (el) { el.textContent = n || ''; el.style.display = n ? '' : 'none'; }
+  });
+}
+function desenharAbas() {
+  const box = document.getElementById('route-tabs'); if (!box) return;
+  const g = S.role === 'admin' && grupoDaRota(S.route);
+  const abas = g ? GRUPOS[g] : [];
+  const ext = g === 'dinheiro' ? '<a class="grupo-ext" href="https://financeiro.terreirodocandieiro.com.br" target="_blank" rel="noopener">Financeiro ↗</a>' : '';
+  box.innerHTML = abas.length > 1 ? `<div class="grupo-tabs">${abas.map(([r, rot]) =>
+    `<button data-aba="${r}" class="${r === S.route ? 'active' : ''}" onclick="window._app.irAba('${r}')">${rot}<small style="display:none"></small></button>`).join('')}${ext}</div>` : '';
+  badgeGrupos();
 }
 
 // ── ROUTER ─────────────────────────────────────────────────────────────────
@@ -1347,15 +1303,15 @@ function navigate(route) {
   // listener de hashchange compara com S.route, então isto não vira laço.
   if (location.hash.replace(/^#/, '') !== route) location.hash = route;
   const navEl = S.role === 'admin' ? $('#nav-admin') : $('#nav-filho');
+  const grupo = grupoDaRota(route);
+  if (grupo) try { localStorage.setItem('aba:' + grupo, route); } catch {}
   navEl.querySelectorAll('button').forEach(b => {
-    b.classList.toggle('active', b.dataset.route === route);
+    b.classList.toggle('active', b.dataset.grupo ? b.dataset.grupo === grupo : b.dataset.route === route);
   });
-  // Barra de baixo: a aba acende pelo grupo, não só pela rota exata.
-  const GRUPO = { solicitacoes:'agenda', consulentes:'agenda', servicos:'agenda', escalas:'calendario', 'controle-disp':'calendario', kanban:'calendario', despensa:'calendario', entradas:'contas' };
-  const aba = GRUPO[route] || route;
-  document.querySelectorAll('#tabbar [data-route]').forEach(b => b.classList.toggle('active', b.dataset.route === aba));
+  document.querySelectorAll('#tabbar [data-grupo]').forEach(b => b.classList.toggle('active', b.dataset.grupo === grupo));
   const mais = document.querySelector('#tabbar [data-mais]');
-  if (mais) mais.classList.toggle('active', ![...document.querySelectorAll('#tabbar [data-route]')].some(b => b.dataset.route === aba));
+  if (mais) mais.classList.toggle('active', !document.querySelector(`#tabbar [data-grupo="${grupo}"]`));
+  desenharAbas();
   renderRoute();
   window.scrollTo(0,0);
 }
@@ -1859,7 +1815,7 @@ function renderGrupos(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Grupos de envio</div>
+        <div class="page-title">Grupos</div>
         <div class="page-sub">Pra mandar aviso só pra parte da casa. ${grupos.length} grupo${grupos.length===1?'':'s'}.</div>
       </div>
       <button class="btn btn-primary" onclick="modalGrupo()">Novo grupo</button>
@@ -3054,7 +3010,7 @@ function renderKanban(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Kanban</div>
+        <div class="page-title">Tarefas</div>
         <div class="page-sub">${ativos.length} card${ativos.length===1?'':'s'} ativo${ativos.length===1?'':'s'}${candidatosLimpeza.length>0?` · ${candidatosLimpeza.length} antigo${candidatosLimpeza.length===1?'':'s'}`:''}${duplicatas.length>0?` · ${duplicatas.length} duplicata${duplicatas.length===1?'':'s'}`:''}</div>
       </div>
       <div class="page-actions">
@@ -5516,7 +5472,7 @@ function renderContas(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Contas fixas</div>
+        <div class="page-title">Contas</div>
         <div class="page-sub">O que vence, e quando. Marcar como paga é no financeiro.</div>
       </div>
       <a class="btn btn-primary" href="https://financeiro.terreirodocandieiro.com.br/" target="_blank" rel="noopener" style="text-decoration:none">Abrir financeiro ↗</a>
@@ -6953,7 +6909,7 @@ function renderControleDisp(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Controle de disponibilidade</div>
+        <div class="page-title">Disponibilidade</div>
         <div class="page-sub">Quem já marcou e quem ainda falta · ${filhosOrd.length} filhos ativos</div>
       </div>
       <div class="page-actions">
@@ -7268,6 +7224,7 @@ function atualizarBadgeSolicitacoes() {
   if(!badge) return;
   if(pendentes > 0) { badge.textContent = pendentes; badge.style.display = ''; }
   else badge.style.display = 'none';
+  badgeGrupos();
 }
 
 const METODO_PAG_LABEL = {
@@ -7358,7 +7315,7 @@ function renderSolicitacoes(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Solicitações de agendamento</div>
+        <div class="page-title">Pedidos de consulta</div>
         <div class="page-sub">${pendentes.length} pendente${pendentes.length===1?'':'s'} · vindas do site público</div>
       </div>
       <div class="page-actions">
@@ -8202,6 +8159,7 @@ function atualizarBadgePedidos() {
   if(!b) return;
   if(n > 0) { b.textContent = n; b.style.display = ''; }
   else b.style.display = 'none';
+  badgeGrupos();
 }
 
 // Calcula o preço efetivo HOJE: se promo ativa e dentro da data, retorna o promo
@@ -8225,7 +8183,7 @@ function renderProdutos(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Produtos de venda</div>
+        <div class="page-title">Produtos</div>
         <div class="page-sub">${ativos.length} ativo${ativos.length===1?'':'s'} · ${arquivados.length} arquivado${arquivados.length===1?'':'s'} · usado em vendas.html (festas, cursos, etc.)</div>
       </div>
       <div class="page-actions">
@@ -8622,7 +8580,7 @@ function renderPedidos(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Pedidos de venda</div>
+        <div class="page-title">Pedidos da loja</div>
         <div class="page-sub">${contagem.pendente} pendente${contagem.pendente===1?'':'s'} · ${contagem.confirmado} confirmado${contagem.confirmado===1?'':'s'}${contagem.aguardando_pagamento?` · ${contagem.aguardando_pagamento} aguardando pagamento`:''} · <strong style="color:var(--green)">R$ ${arrecadado.toFixed(0)} arrecadado</strong></div>
       </div>
       <div class="page-actions">
@@ -8935,7 +8893,7 @@ function renderInteligencia(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Inteligência</div>
+        <div class="page-title">Oportunidades</div>
         <div class="page-sub">${pessoas.length} pessoa${pessoas.length===1?'':'s'} cruzada${pessoas.length===1?'':'s'} · ${pessoasComReceita} com receita · ${totalAtPagos} atendimentos + ${totalPdPagos} pedidos pagos · <strong style="color:var(--green)">R$ ${totalReceita.toFixed(0)}</strong></div>
       </div>
       <div class="page-actions">
@@ -9612,7 +9570,7 @@ async function renderConfigAgendamento(c) {
   c.innerHTML = `
     <div class="page-head">
       <div>
-        <div class="page-title">Configuração do agendamento público</div>
+        <div class="page-title">Agendamento</div>
         <div class="page-sub">Define o que aparece em <code>agendar.html</code></div>
       </div>
       <div class="page-actions">
@@ -10460,6 +10418,7 @@ function renderDados(c) {
 }
 
 window._app = {
+  irAba: r => navigate(r),
   setEntradas,
   abrirFecharAgenda, reabrirAgenda, mudarMesAgenda, abrirHorarioExtra,
   julgarAcessoPdv,
