@@ -1349,7 +1349,7 @@ function desenharAbas() {
   const g = S.role === 'admin' && grupoDaRota(S.route);
   const abas = g ? abasVisiveis(g) : [];
   const pai = g && (GRUPOS[g].find(a => a[0] === S.route) || [])[2];
-  const ext = g === 'dinheiro' ? '<a class="grupo-ext" href="https://financeiro.terreirodocandieiro.com.br" target="_blank" rel="noopener">Financeiro ↗</a>' : '';
+  const ext = ''; // o link pro financeiro saiu: os 9 painéis moram aqui desde 17/12 (UNIFICACAO fase 3)
   box.innerHTML = abas.length > 1 ? `<div class="grupo-tabs">${abas.map(([r, rot]) =>
     `<button data-aba="${r}" class="${r === S.route || r === pai ? 'active' : ''}" onclick="window._app.irAba('${r}')">${rot}<small style="display:none"></small></button>`).join('')}${ext}</div>` : '';
   badgeGrupos();
@@ -2019,7 +2019,6 @@ const LINKS = [
   ]},
   { grupo: 'Suas ferramentas', itens: [
     { nome: 'Admin', url: 'https://hunterms.github.io/terreiro-admin/index.html', nota: 'Esta tela.' },
-    { nome: 'Financeiro', url: 'https://financeiro.terreirodocandieiro.com.br/', nota: null },
     { nome: 'PDV', url: 'https://vendas.terreirodocandieiro.com.br/', nota: 'O tablet da lojinha.' },
   ]},
   { grupo: 'Onde as coisas moram', itens: [
@@ -8026,7 +8025,7 @@ function renderAgenda(c) {
     </div>
 
     ${agendaFiltro === 'calendario' ? calendarioAgenda() : `<div>
-      ${lista.length === 0 ? '<div class="empty"><div class="empty-t">Nenhum atendimento</div><div class="empty-s">Clique em "Novo atendimento" pra agendar.</div></div>' : lista.map(a => {
+      ${lista.length === 0 ? '<div class="empty"><div class="empty-t">Nenhum atendimento</div><div class="empty-s">Clique em "Novo atendimento" pra agendar.</div></div>' : lista.map((a, i) => {
         const isHoje = a.data === hoje;
         const isPassado = a.data < hoje;
         const isBuzios = a.tipo_oraculo === 'buzios';
@@ -8034,8 +8033,15 @@ function renderAgenda(c) {
         const corPag = statusPag.startsWith('pago') ? 'chip-green' : (statusPag === 'isento' ? 'chip' : 'chip-amber');
         const labelPag = statusPag === 'pendente' ? 'pendente' : (statusPag === 'isento' ? 'isento' : statusPag.replace('pago_','pago '));
         const corAtend = a.status_atendimento === 'realizado' ? 'chip-green' : (a.status_atendimento === 'cancelado' || a.status_atendimento === 'nao_compareceu' ? 'chip' : 'chip-blue');
-        return `
-          <div class="list-item" onclick="window._app.openAtendimentoForm('${a.id}')" style="cursor:pointer;${isHoje?'border-color:var(--gold-bg)':''}">
+        // Linha do Cruzo: a borda da esquerda diz o estado sem ler os selos.
+        // verde = feito e pago · dourado = por vir · vermelho = atrasado ou falta pagar · cinza = não houve
+        const morto = a.status_atendimento === 'cancelado' || a.status_atendimento === 'nao_compareceu';
+        const faltaPagar = a.status_atendimento === 'realizado' && statusPag === 'pendente';
+        const estado = morto ? 'var(--text3)' : (faltaPagar || (isPassado && a.status_atendimento === 'agendado')) ? 'var(--red)'
+          : a.status_atendimento === 'realizado' ? 'var(--green)' : 'var(--gold)';
+        const novoDia = i === 0 || lista[i-1].data !== a.data;
+        return `${novoDia ? `<div class="agenda-dia">${isHoje ? 'Hoje · ' : ''}${fmt.dataLong(a.data)}</div>` : ''}
+          <div class="list-item" onclick="window._app.openAtendimentoForm('${a.id}')" style="cursor:pointer;border-left:4px solid ${estado}">
             <div class="li-avatar" style="background:${isBuzios?'rgba(155,89,182,0.15)':'var(--gold-bg)'};color:${isBuzios?'var(--purple)':'var(--gold)'};flex-direction:column;font-size:11px;line-height:1.2">
               <div style="font-weight:700;font-size:14px">${(a.data||'').slice(8,10)}</div>
               <div style="font-size:9px;text-transform:uppercase">${new Date((a.data||'')+'T00:00:00').toLocaleDateString('pt-BR',{month:'short'}).replace('.','')}</div>
