@@ -954,7 +954,7 @@ const ROTAS_VALIDAS = ['dashboard','filhos','mensalidades','funcoes','kanban','c
   // Estas três tinham botão no menu e não estavam aqui: dava pra clicar, mas
   // não dava pra voltar. Recarregar a página caía no dashboard, e link
   // compartilhado não abria a tela. Achado em 08/09.
-  'grupos','links','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos','cursos','relatorio'];
+  'grupos','links','acessos','importar','dados','uso','reembolsos','gastos','entradas','giras','sonhos','cursos','relatorio'];
 function rotaDoHash() {
   const r = (location.hash || '').replace(/^#/, '');
   return ROTAS_VALIDAS.includes(r) ? r : null;
@@ -1316,9 +1316,9 @@ const GRUPOS = {
   vendas:      [['caixa','Pedidos'],['agenda','Agenda'],['servicos','Serviços'],['produtos','Produtos'],['consulentes','Consulentes'],
                 ['solicitacoes','Consultas','caixa'],['pedidos','Loja','caixa']],
   casa:        [['calendario','Calendário'],['escalas','Escalas'],['controle-disp','Disponibilidade'],['kanban','Tarefas']],
-  filhos:      [['filhos','Filhos'],['mensalidades','Mensalidades'],['funcoes','Funções'],['cursos','Cursos']],
+  filhos:      [['filhos','Filhos'],['funcoes','Funções'],['cursos','Cursos']],
   comunicacao: [['avisos','Avisos'],['grupos','Grupos'],['lembretes','Lembretes'],['perguntas','Perguntas']],
-  dinheiro:    [['visao','Visão geral'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],['relatorio','Relatório'],
+  dinheiro:    [['visao','Visão geral'],['mensalidades','Mensalidades'],['gastos','Gastos'],['entradas','Entradas'],['reembolsos','Reembolsos'],['sonhos','Sonhos'],['relatorio','Relatório'],
                 ['contas','Contas','gastos'],['giras','Giras','entradas']],
   ajustes:     [['config-agendamento','Agendamento'],['links','Links'],['acessos','Acessos ao PDV'],['importar','Importar calendário'],['visitas','Visitas do site'],['inteligencia','Oportunidades'],['uso','Uso do banco'],['dados','Backup']],
 };
@@ -5579,7 +5579,7 @@ function renderVisaoDinheiro(c) {
   c.innerHTML = cab + `
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">
       ${cartao('Entradas', e.total, 'mensalidades, lojinha e extras', 'var(--green)')}
-      ${cartao('Saídas', s.total, `fixos ${reais(s.fixos)} · compras ${reais(s.compras)} · avulsos ${reais(s.avulsos)}`, 'var(--red)')}
+      ${cartao('Saídas', s.total, [['fixos',s.fixos],['compras',s.compras],['avulsos',s.avulsos]].filter(([,v]) => v).map(([l,v]) => `${l} ${reais(v)}`).join(' · '), 'var(--red)')}
       ${cartao('Mensalidades', m.pago, `de ${reais(m.esperado)} esperados · ${m.n_pagos||0} pagos`, 'var(--text)')}
     </div>
     <div class="card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;border-color:${pos?'var(--green)':'var(--red)'}">
@@ -5863,7 +5863,7 @@ function renderMensalidades(c) {
     <div class="list-item" style="align-items:center;border:none;padding-left:0;padding-right:0">
       <div class="li-main"><div class="li-meta"><span><b>${fila.cobrar.length}</b> pra cobrar</span><span><b>${fila.aguardando}</b> dentro do prazo</span><span><b>${semTel}</b> sem número</span>
         ${botUrl ? `<span style="color:var(--text3)">disparo automático às ${_bot.st?.cronConfig?.hora || '9'}h, no dia seguinte ao prazo</span>` : ''}</div></div>
-      <div class="li-actions" style="align-items:center;gap:6px">
+      <div class="li-actions" style="align-items:center;gap:6px;padding-left:0">
         <button class="btn btn-sm btn-primary" onclick="window._app.dispararCobrancas()" ${botOk && comTel ? '' : `disabled title="${!botOk ? 'Bot não conectado' : 'Nenhum número disponível'}"`}>Disparar ${comTel || ''}</button>
         <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>
           <button class="btn btn-sm" onclick="window._app.abrirModeloCobranca()">Mensagem</button>
@@ -5876,52 +5876,48 @@ function renderMensalidades(c) {
   const tabs = `<div class="tabs" style="margin-bottom:12px">${[['todos','Todos'],['pendente','Pendentes'],['pago','Pagos'],['isento','Isentos']].map(([k,l]) =>
     `<button class="${filtro===k?'active':''}" onclick="window._app.filtroMens('${k}')">${l} (${listas[k].length})</button>`).join('')}</div>`;
 
+  // Card do financeiro (Hunter, 17/12: em linha perdia usabilidade). O card
+  // inteiro marca/desmarca pago; o resto são botões pequenos que não propagam.
+  const CORES = ['#c0392b','#d4a843','#2ecc71','#3498db','#9b59b6','#e67e22','#1abc9c','#e84393'];
+  const cor = nome => CORES[[...String(nome||'?')].reduce((t,ch) => t + ch.charCodeAt(0), 0) % CORES.length];
+  const mini = (txt, on, c = 'var(--text3)') => `<button onclick="event.stopPropagation();${on}" style="margin:4px 6px 0 0;background:transparent;border:1px solid ${c};border-radius:5px;color:${c};font-size:11px;padding:2px 8px;cursor:pointer;font-family:inherit">${txt}</button>`;
   const linha = f => {
     const id = escapaJs(f.id), paid = ehPago(f), isento = !cobravel(f), ped = peds[f.id], wf = w(f.id);
     // A data que o filho combinou vence a do cadastro, só neste mês.
     const venc = isento ? null : (wf ? wf.vencimento
       : (ped?.venc_combinado?.startsWith(mes+'-') ? ped.venc_combinado : vencimentoDoCiclo(f.prazo, mes)));
     const atrasado = !paid && !isento && !!venc && hoje > venc;
-    const chips = [];
-    if (paid) chips.push('<span class="chip chip-green">pago</span>');
-    if (ped?.pago_automatico) chips.push(`<span class="chip chip-green">⚡ ${ped.metodo_pagamento === 'pix' ? 'PIX' : 'cartão'}${Number(ped.multa_aplicada) > 0 ? ` · +${reais(ped.multa_aplicada)} de atraso` : ''}</span>`
-      + (ped.pagamento_recibo_url ? ` <a href="${escapaHtml(ped.pagamento_recibo_url)}" target="_blank" rel="noopener" style="color:var(--green);font-size:12px">recibo</a>` : ''));
-    else if (ped?.pagamento_suspeito) chips.push(`<span class="chip chip-red" title="${escapaHtml(ped.pagamento_suspeito)}">⚠ valor divergente</span>`);
-    else if (atrasado) chips.push(ped?.avisou_atraso ? '<span class="chip">atraso avisado · sem acréscimo</span>' : `<span class="chip chip-red">atrasado · +${reais(10)}</span>`);
-    if (ped?.isencao_status === 'pedida') chips.push(`<span class="chip chip-amber">✋ pediu isenção</span>`);
-    else if (ped?.isencao_status === 'recusada') chips.push('<span class="chip">isenção recusada</span>');
-    else if (ped?.venc_combinado?.startsWith(mes+'-')) chips.push(`<span class="chip">📅 combinou dia ${ped.venc_combinado.slice(8,10)}</span>`);
-    if (!isento && !paid && !f.tel) chips.push('<span style="color:var(--red);font-size:12px">⚠ sem telefone</span>');
-    const motivo = ped?.isencao_status === 'pedida' ? ped.isencao_motivo : ped?.venc_combinado?.startsWith(mes+'-') ? ped.venc_combinado_motivo : '';
-
-    // Uma ação dourada: julgar o pedido de isenção, ou dar baixa. Resto no ⋯.
-    let acao = '', mais = '';
-    if (ped?.isencao_status === 'pedida') {
-      acao = `<button class="btn btn-sm btn-primary" onclick="window._app.julgarIsencao('${id}','aprovada')">Isentar</button>`;
-      mais += `<button class="btn btn-sm" onclick="window._app.julgarIsencao('${id}','recusada')">Recusar isenção</button>`;
-      if (!isento) mais += `<button class="btn btn-sm" onclick="window._app.togglePagMens('${id}')">${paid ? 'Desmarcar pago' : 'Marcar pago'}</button>`;
-    } else if (!isento && !paid) acao = `<button class="btn btn-sm btn-primary" onclick="window._app.togglePagMens('${id}')">Marcar pago</button>`;
-    // Desmarcar só desfaz a baixa na mão; o pago pelo checkout não sai daqui.
-    else if (!isento && paid && (S.pagMens || {})[f.id]) mais += `<button class="btn btn-sm" onclick="window._app.togglePagMens('${id}')">Desmarcar pago</button>`;
-    if (naFila.has(f.id) && f.tel) mais += `<button class="btn btn-sm" onclick="window._app.enviarCobranca('${id}')" ${botOk ? '' : 'disabled title="Bot não conectado"'}>💬 Enviar cobrança</button>`;
-    if (atrasado && ped && !ped.pago_automatico) mais += `<button class="btn btn-sm" onclick="window._app.toggleAvisouAtraso('${id}')">${ped.avisou_atraso ? 'Cobrar acréscimo' : 'Avisou o atraso'}</button>`;
-    mais += `<button class="btn btn-sm" onclick="window._app.openFilhoForm('${id}')">Editar valor e prazo</button>`;
-    return `<div class="list-item" style="align-items:center">
-      <div class="li-main">
-        <div class="li-name">${escapaHtml(f.nome || '(sem nome)')}</div>
-        <div class="li-meta" style="margin-top:3px"><strong style="color:var(--gold)">${rotuloIsento(f, ped)}</strong>
-          ${venc && !paid ? `<span>vence ${fmt.dataBr(venc)}</span>` : (!isento && f.prazo === 'combinado' && !paid ? `<span>${escapaHtml(f.prazoObs || 'data combinada')}</span>` : '')}
-          ${f.obs ? `<span title="${escapaHtml(f.obs)}">${escapaHtml(f.obs.length > 60 ? f.obs.slice(0,60)+'…' : f.obs)}</span>` : ''}${chips.join('')}</div>
-        ${motivo ? `<div style="margin-top:6px;font-size:12.5px;color:var(--text2);font-style:italic">"${escapaHtml(String(motivo).slice(0,160))}"</div>` : ''}
+    let extra = '';
+    if (ped?.pago_automatico) extra += `<div class="fc-valor" style="color:var(--green)">⚡ pago no ${ped.metodo_pagamento === 'pix' ? 'PIX' : 'cartão'}${Number(ped.multa_aplicada) > 0 ? ` · +${reais(ped.multa_aplicada)} de atraso` : ''}${ped.pagamento_recibo_url ? ` · <a href="${escapaHtml(ped.pagamento_recibo_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--green)">recibo</a>` : ''}</div>`;
+    else if (ped?.pagamento_suspeito) extra += `<div class="fc-valor" style="color:var(--red)" title="${escapaHtml(ped.pagamento_suspeito)}">⚠ pagamento com valor divergente</div>`;
+    else if (atrasado) extra += `<div class="fc-valor"><span style="color:${ped?.avisou_atraso ? 'var(--text3)' : 'var(--red)'}">${ped?.avisou_atraso ? 'atraso avisado · sem acréscimo' : `atrasado · +${reais(10)}`}</span>
+      ${ped ? mini(ped.avisou_atraso ? 'cobrar acréscimo' : 'avisou o atraso', `window._app.toggleAvisouAtraso('${id}')`) : ''}</div>`;
+    else if (venc && !paid) extra += `<div class="fc-valor">vence ${fmt.dataBr(venc)}</div>`;
+    if (ped?.isencao_status === 'pedida') extra += `<div class="fc-valor" style="margin-top:5px"><div style="color:var(--amber)">✋ pediu isenção deste mês${ped.isencao_motivo ? ` · ${escapaHtml(String(ped.isencao_motivo).slice(0,80))}` : ''}</div>
+      ${mini('isentar', `window._app.julgarIsencao('${id}','aprovada')`, 'var(--green)')}${mini('recusar', `window._app.julgarIsencao('${id}','recusada')`)}</div>`;
+    else if (ped?.isencao_status === 'recusada') extra += '<div class="fc-valor">isenção recusada</div>';
+    else if (ped?.venc_combinado?.startsWith(mes+'-')) extra += `<div class="fc-valor">📅 combinou pagar dia ${ped.venc_combinado.slice(8,10)}${ped.venc_combinado_motivo ? ` · ${escapaHtml(String(ped.venc_combinado_motivo).slice(0,80))}` : ''}</div>`;
+    if (!isento && !paid && !f.tel) extra += '<div class="fc-valor" style="color:var(--red)">⚠ sem telefone</div>';
+    const acoes = (naFila.has(f.id) && f.tel ? mini('💬 cobrar', `window._app.enviarCobranca('${id}')`) : '') + mini('editar', `window._app.openFilhoForm('${id}')`);
+    // Isento não tem o que marcar: sem clique e sem check (financeiro, idem).
+    // Pago pelo checkout não desmarca por aqui: só a baixa feita na mão.
+    const clica = !isento && !(paid && !(S.pagMens || {})[f.id]);
+    return `<div class="filho-card ${isento ? 'isento' : paid ? 'pago' : 'pendente'}" ${clica ? `onclick="window._app.togglePagMens('${id}')" title="Clique marca/desmarca pago"` : 'style="cursor:default"'}>
+      <div class="fc-avatar" style="background:${cor(f.nome)}">${escapaHtml((f.nome||'?')[0].toUpperCase())}</div>
+      <div class="fc-info">
+        <div class="fc-name">${escapaHtml(f.nome || '(sem nome)')}</div>
+        <div class="fc-valor">${rotuloIsento(f, ped)}${f.obs ? ` · ${escapaHtml(f.obs.length > 50 ? f.obs.slice(0,50)+'…' : f.obs)}` : ''}</div>
+        ${extra}<div>${acoes}</div>
       </div>
-      <div class="li-actions" style="align-items:center;gap:6px">${acao}
-        <details class="mais-acoes"><summary class="btn btn-sm" title="Mais ações">⋯</summary><div>${mais}</div></details></div>
+      ${isento ? '<div class="fc-check" style="border-color:transparent"></div>' : `<div class="fc-check ${paid ? 'checked' : ''}"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>`}
     </div>`;
   };
   // Pedido de isenção esperando decisão vai pro topo: tem prazo.
-  const lista = [...listas[filtro]].sort((a,b) => (peds[b.id]?.isencao_status === 'pedida') - (peds[a.id]?.isencao_status === 'pedida'));
+  // Ordem: isenção a julgar, quem deve, quem pagou, isento por último.
+  const ordem = f => peds[f.id]?.isencao_status === 'pedida' ? 0 : !cobravel(f) ? 3 : ehPago(f) ? 2 : 1;
+  const lista = [...listas[filtro]].sort((a,b) => ordem(a) - ordem(b));
   c.innerHTML = cab + aviso + stats + cob + tabs
-    + `<div class="card">${lista.length ? lista.map(linha).join('') : '<div class="empty"><div class="empty-t">Nenhum filho neste filtro</div></div>'}</div>`;
+    + `<div class="mens-grid">${lista.length ? lista.map(linha).join('') : '<div class="card" style="grid-column:1/-1"><div class="empty"><div class="empty-t">Nenhum filho neste filtro</div></div></div>'}</div>`;
 }
 
 // ── DINHEIRO · GASTOS (UNIFICACAO fase 3, painel 4) ────────────────────────
@@ -12392,9 +12388,8 @@ function exportarPessoa(filhoId) {
 }
 
 function renderUso(c) {
-  const ROT = { dashboard:'Hoje', agenda:'Agenda', solicitacoes:'Pedidos de consulta', consulentes:'Consulentes', servicos:'Serviços',
-    'config-agendamento':'Config. agendamento', produtos:'Produtos', pedidos:'Pedidos da loja', filhos:'Filhos', escalas:'Escalas',
-    calendario:'Calendário', kanban:'Tarefas', avisos:'Avisos', entradas:'Entradas', contas:'Contas', dados:'Backup', uso:'Uso do banco' };
+  // Rótulo vem do menu (GRUPOS): o mapa à mão esquecia as abas novas.
+  const ROT = { dashboard:'Hoje', ...Object.fromEntries(Object.values(GRUPOS).flat().map(([r, rot]) => [r, rot])) };
   const dias = Object.keys(localStorage).filter(k => k.startsWith('uso:')).sort().reverse();
   const soma = (campo, n) => { const t = {}; dias.slice(0, n).forEach(k => { try { const u = JSON.parse(localStorage.getItem(k)); Object.entries(u[campo]||{}).forEach(([x,v]) => t[x] = (t[x]||0) + v); } catch(e){} }); return Object.entries(t).sort((a,b) => b[1]-a[1]); };
   const tabela = (linhas, rotulo, nome = x => x) => linhas.length ? linhas.map(([x,v]) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--border);font-size:13.5px"><span>${escapaHtml(nome(x))}</span><b>${v.toLocaleString('pt-BR')}</b></div>`).join('') : `<div style="font-size:13px;color:var(--text3)">Ainda sem ${rotulo}.</div>`;
