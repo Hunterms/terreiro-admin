@@ -88,5 +88,5 @@ Cada painel: copiar a função do `app.js`, ligar as coleções via `ROTAS`, con
 - Fase 4: agendar.html no formato do Cruzo (mês, barra, tocar de novo cancela); Agenda do admin em linhas com borda de estado.
 - Publicado em 18/12: Worker (smoke verde), admin (`a17dafe`, github.io conferido), agendar (domínio igual ao local).
 - 18/12: Mensalidades virou aba de Dinheiro, em card. Conferido no Chrome com dados reais: 32 abas sem erro de JS.
-- Falta: o financeiro redirecionar pro admin (espera o ok do Hunter).
+- Financeiro descontinuado: redireciona pro admin #visao desde 17/12 (`f01849e` no candieiro-financeiro, Netlify), conferido no domínio em 18/12. Não vieram, por decisão: Estoque, cupom fiscal por IA, e os gráficos de tendência (a Visão geral usa barras).
 - Achados pra decidir: os 15 alunos de curso estão com valor 0 e as turmas custam R$ 150; o bot de cobrança precisa ser configurado de novo no admin (localStorage é por domínio).
